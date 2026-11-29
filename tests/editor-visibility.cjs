@@ -27,6 +27,7 @@ global.OffscreenCanvas = class {
     this.width = width;
     this.height = height;
     this.ctx = context();
+    this.ctx.canvas = this;
     allocations.push(width * height);
   }
   getContext() {
@@ -87,6 +88,7 @@ global.confirm = () => true;
 global.setTimeout = () => 1;
 global.clearTimeout = () => {};
 const { Game } = require('../src/game.ts');
+const { backgroundCache } = require('../src/background-cache.ts');
 const { LanView } = require('../src/lan/view.ts');
 const { Editor } = require('../src/editor.ts');
 const { cloneStage, validateStage } = require('../src/model.ts');
@@ -121,23 +123,36 @@ const editor = new Editor({
     game.setVisible(!open && !gameView.hidden);
   },
 });
+let backgroundDraws = 0,
+  backgroundBuilds = 0;
+const drawBackground = backgroundCache.draw;
+backgroundCache.draw = function (ctx, stage, layer, bounds, paint) {
+  if (layer !== 'express') return drawBackground.call(this, ctx, stage, layer, bounds, paint);
+  if (ctx === game.ctx) backgroundDraws++;
+  return drawBackground.call(this, ctx, stage, layer, bounds, (target) => {
+    backgroundBuilds++;
+    paint(target);
+  });
+};
+
 game.frame(1);
+assert.equal(backgroundBuilds, 1, 'the initial game frame builds its background');
 editor.open(stage);
-const backgroundCount = () => allocations.filter((pixels) => pixels > 10_000_000).length;
-const openedCount = backgroundCount();
+const openedDraws = backgroundDraws,
+  openedBuilds = backgroundBuilds;
 for (let i = 1; i <= 5; i++) {
   game.frame(1 + i * 100);
   editor.render();
 }
-assert.equal(backgroundCount(), openedCount, 'hidden game and visible editor must not repeatedly evict each other');
+assert.equal(backgroundDraws, openedDraws, 'the hidden game does not draw its background');
+assert.equal(backgroundBuilds, openedBuilds, 'editor rendering reuses its background');
 node('editor-close').dispatch('click');
-assert.equal(
-  backgroundCount(),
-  openedCount + 1,
-  'closing editor restores the game with at most one background rebuild'
-);
+assert.ok(backgroundDraws > openedDraws, 'closing the editor restores the game background');
+assert.ok(backgroundBuilds <= openedBuilds + 1, 'restoring the game rebuilds the background at most once');
+const restoredBuilds = backgroundBuilds;
 for (let i = 6; i <= 10; i++) game.frame(1 + i * 100);
-assert.equal(backgroundCount(), openedCount + 1, 'restored game reuses its rebuilt background');
+assert.equal(backgroundBuilds, restoredBuilds, 'restored game reuses its background');
+backgroundCache.draw = drawBackground;
 assert.deepEqual(changes, [true, false]);
 console.log('PASS editor suppresses hidden game frames, avoids background eviction loops and restores reuse');
 
