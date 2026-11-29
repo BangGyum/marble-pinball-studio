@@ -68,9 +68,9 @@ const near = (ball, points, margin = 0.3) =>
     assert.equal(blits, 2);
     resolution = 16;
     drawOrbitalArt(ctx, stage);
-    assert.equal(textures, 2, 'zoom changes refresh the texture');
+    assert.equal(textures, 1, 'zoom changes reuse the main scenery texture');
     drawOrbitalArt(ctx, { ...stage });
-    assert.equal(textures, 3, 'new map identity invalidates scenery');
+    assert.equal(textures, 2, 'new map identity invalidates scenery');
     global.OffscreenCanvas = undefined;
     drawOrbitalArt(ctx, stage);
     assert.equal(blits, 4, 'browsers without offscreen canvas use the vector fallback');
@@ -87,7 +87,11 @@ const near = (ball, points, margin = 0.3) =>
     drawOrbitalArt(ctx, stage, 2);
     resolution = 16;
     drawOrbitalArt(ctx, stage, 2);
-    assert.equal(textures, 5, 'main view and minimap reuse their bridge textures without rebuilding every frame');
+    assert.equal(textures, 4, 'minimap uses two small bridge textures');
+    drawOrbitalArt(ctx, stage, 2, true, true);
+    resolution = 64;
+    drawOrbitalArt(ctx, stage, 2, true, true);
+    assert.equal(textures, 5, 'the main bridge texture survives a view scale change');
   } finally {
     global.OffscreenCanvas = originalCanvas;
   }

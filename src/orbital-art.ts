@@ -3,17 +3,22 @@ import type { StageDef } from './data/maps';
 import { backgroundCache } from './background-cache';
 import { orbitalRings, orbitalTransfers } from './data/orbital-lock';
 import { drawEntities } from './draw';
+import type { ViewBounds } from './art-visibility';
 import type { MapEntityState } from './types/map-entity';
 
 type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 // The elevated walls start outside the core; ground marbles pass through their hidden tips.
-export function clipOrbitalBridgeWalls(ctx: Context, stage: StageDef) {
+function bridgeWallMask(ctx: Context, stage: StageDef) {
   const radius = orbitalRings[2].outer;
   ctx.beginPath();
   ctx.rect(-2, -32, (stage.width ?? 64) + 4, stage.goalY + 68);
   ctx.moveTo(32 + radius, 40);
   ctx.arc(32, 40, radius, 0, Math.PI * 2);
+}
+
+export function clipOrbitalBridgeWalls(ctx: Context, stage: StageDef) {
+  bridgeWallMask(ctx, stage);
   ctx.clip('evenodd');
 }
 
@@ -22,7 +27,8 @@ export function drawOrbitalExitWalls(
   stage: StageDef,
   entities: MapEntityState[],
   scale: number,
-  cached: boolean
+  cached: boolean,
+  view?: ViewBounds
 ) {
   if (!cached || typeof OffscreenCanvas === 'undefined') return entities;
   const fixed = new Set(
@@ -49,6 +55,8 @@ export function drawOrbitalExitWalls(
     top = Math.min(...points.map(([, y]) => y)) - margin;
   const width = Math.max(...points.map(([x]) => x)) + margin - left,
     height = Math.max(...points.map(([, y]) => y)) + margin - top;
+  if (view && (left + width < view.left || left > view.right || top + height < view.top || top > view.bottom))
+    return entities.slice(count);
   const transform = ctx.getTransform();
   backgroundCache.draw(
     ctx,
@@ -64,8 +72,12 @@ export function drawOrbitalExitWalls(
     },
     (target) => {
       target.save();
-      clipOrbitalBridgeWalls(target, stage);
       drawEntities(target, walls, wallScale, -1, wallScale > 3, undefined, true);
+      // Mask the completed rails once, including their glow.
+      bridgeWallMask(target, stage);
+      target.globalCompositeOperation = 'destination-in';
+      target.fillStyle = '#fff';
+      target.fill('evenodd');
       target.restore();
     }
   );
@@ -87,15 +99,21 @@ export function orbitalWallsNeedClip(entities: MapEntityState[], scale: number) 
   });
 }
 
-export function drawOrbitalArt(ctx: Context, stage: StageDef, layer: 1 | 2 = 1, cacheBackground = true) {
+export function drawOrbitalArt(
+  ctx: Context,
+  stage: StageDef,
+  layer: 1 | 2 = 1,
+  cacheBackground = true,
+  mainView = layer === 1
+) {
   const paint = layer === 2 ? paintOrbitalBridge : paintOrbitalArt;
   if (!cacheBackground || typeof OffscreenCanvas === 'undefined') {
     paint(ctx, stage);
     return;
   }
   const transform = ctx.getTransform();
-  // Bucket zoom levels and cap texture size; camera movement only blits this static scenery.
-  const resolution = Math.min(24, Math.max(8, Math.ceil(Math.hypot(transform.a, transform.b) / 8) * 8));
+  // Ready and running screens share the main textures across zoom and DPR changes.
+  const resolution = mainView ? 24 : Math.min(24, Math.max(8, Math.ceil(Math.hypot(transform.a, transform.b) / 8) * 8));
   const width = (stage.width ?? 64) + 4,
     height = stage.goalY + 36;
   let bounds = { x: -2, y: -32, width, height };

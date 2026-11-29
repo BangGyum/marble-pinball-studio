@@ -48,7 +48,7 @@ export function drawMapOverlay(
   if (!stage.exitBridge) return;
   ctx.save();
   if (stage.art?.style === 'orbital-lock') {
-    drawOrbitalArt(ctx, stage, 2, cacheBackground);
+    drawOrbitalArt(ctx, stage, 2, cacheBackground, view !== undefined);
   } else if (stage.art?.style === 'infinite-funnel') {
     drawFunnelArt(ctx, stage, 2, cacheBackground);
   } else if (stage.art?.style === 'twin-funnel') {
@@ -68,7 +68,7 @@ export function drawMapOverlay(
   }
   let elevated = entities.filter((e) => e.shape.collisionLayer === 2);
   if (stage.art?.style === 'orbital-lock') {
-    elevated = drawOrbitalExitWalls(ctx, stage, elevated, scale, cacheBackground);
+    elevated = drawOrbitalExitWalls(ctx, stage, elevated, scale, cacheBackground, view);
     if (orbitalWallsNeedClip(elevated, scale)) clipOrbitalBridgeWalls(ctx, stage);
   }
   drawEntities(ctx, elevated, scale, -1, scale > 3, view, usesGlassRails(stage));

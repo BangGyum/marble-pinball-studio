@@ -435,7 +435,8 @@ const orbitalGeometry = JSON.stringify(orbitalLock);
 const railStrokes = [];
 const railContext = () => {
   const c = context(),
-    saved = [];
+    saved = [],
+    pendingStrokes = [];
   let path = [],
     outsideCore = false;
   c.save = () => saved.push(outsideCore);
@@ -446,15 +447,23 @@ const railContext = () => {
     path = [];
   };
   for (const method of ['moveTo', 'lineTo', 'arc', 'rect']) c[method] = (...args) => path.push([method, ...args]);
+  const coreMask = (rule) =>
+    rule === 'evenodd' && path.some((p) => p[0] === 'arc' && p[1] === 32 && p[2] === 40 && p[3] === 8);
   c.clip = (rule) => {
-    if (rule === 'evenodd' && path.some((p) => p[0] === 'arc' && p[1] === 32 && p[2] === 40 && p[3] === 8))
-      outsideCore = true;
+    if (coreMask(rule)) outsideCore = true;
+  };
+  c.fill = (rule) => {
+    if (c.globalCompositeOperation !== 'destination-in' || !coreMask(rule)) return;
+    for (const index of pendingStrokes) railStrokes[index] = true;
+    pendingStrokes.length = 0;
   };
   c.stroke = () => {
     const tip = path.find((p) => p[0] === 'moveTo' && (p[1] === 30 || p[1] === 34) && p[2] === 46.7);
     // Deck shadows may enter the core; the two wall strokes must not.
-    if (tip && !path.some((p) => p[0] === 'lineTo' && p[1] === 64 - tip[1] && p[2] === 46.7))
+    if (tip && !path.some((p) => p[0] === 'lineTo' && p[1] === 64 - tip[1] && p[2] === 46.7)) {
+      pendingStrokes.push(railStrokes.length);
       railStrokes.push(outsideCore);
+    }
   };
   return c;
 };
@@ -519,6 +528,27 @@ for (const scale of [2, 14, 40]) {
   assert.equal(liveMasks, 1, 'an edited moving gate entering the core still receives the original mask');
 }
 console.log('PASS warm orbital exit masks, bounded outlet textures and clipping for edited moving gates');
+
+{
+  const stage = { ...orbitalLock },
+    main = context();
+  let pixelsPerUnit = 16;
+  main.getTransform = () => ({ a: pixelsPerUnit, b: 0 });
+  const entry = { left: 18, top: -18, right: 46, bottom: 15 };
+  const beforeDraw = bitmaps.length;
+  drawOrbitalArt(main, stage);
+  drawMapOverlay(main, stage, orbitalEntities, 8, true, entry);
+  assert.equal(bitmaps.length, beforeDraw + 2, 'the offscreen exit rails are not baked during the start view');
+  pixelsPerUnit = 34;
+  drawOrbitalArt(main, stage);
+  drawMapOverlay(main, stage, orbitalEntities, 45, true, entry);
+  assert.equal(bitmaps.length, beforeDraw + 2, 'starting with a new view scale reuses the scenery textures');
+  const exit = { left: 18, top: 48, right: 48, bottom: 94 };
+  drawMapOverlay(main, stage, orbitalEntities, 45, true, exit);
+  assert.equal(bitmaps.length, beforeDraw + 3, 'the exit wall texture is baked when it can appear onscreen');
+  drawMapOverlay(main, stage, orbitalEntities, 45, true, exit);
+  assert.equal(bitmaps.length, beforeDraw + 3, 'the visible exit wall texture stays cached');
+}
 
 for (const theme of ['dark', 'beige']) {
   setSceneTheme(theme);
