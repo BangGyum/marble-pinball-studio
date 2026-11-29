@@ -9,7 +9,7 @@ import { sceneColor } from '../scene-theme';
 import { drawCelebration } from '../celebration';
 import { drawFunnelEntryCue } from '../funnel-art';
 import { RenderCache } from '../render-cache';
-import { RenderResolution } from '../render-resolution';
+import { CROWDED_RACE_SIZE, RenderResolution } from '../render-resolution';
 import { drawMarble, drawMarbleLabel } from '../marble-art';
 import { MarbleElasticity } from '../marble-elasticity';
 import { drawMantaPenalty } from '../manta-penalty';
@@ -721,9 +721,12 @@ export class LanView {
     const ctx = this.ctx;
     const dt = this.lastDraw ? Math.max(0, Math.min(0.1, (now - this.lastDraw) / 1000)) : 1 / 60;
     this.lastDraw = now;
-    const resolution = this.renderResolution.ratio(devicePixelRatio);
+    const crowded = this.state === 'running' && this.balls.length >= CROWDED_RACE_SIZE && !this.recording;
+    // The host runs Box2D and draws the field on the same thread. Reserve the frame budget at launch.
+    const hostCrowd = crowded && this.canControl && this.balls.length >= 256;
+    const resolution = this.renderResolution.ratio(devicePixelRatio, crowded);
     const dpr =
-      this.reduceCrowdDetail && this.state === 'running' && this.balls.length >= 128
+      (this.reduceCrowdDetail || hostCrowd) && this.state === 'running' && this.balls.length >= 128
         ? Math.min(resolution, 0.7)
         : resolution;
     if (this.canvas.width !== Math.round(w * dpr)) this.canvas.width = Math.round(w * dpr);
@@ -784,7 +787,7 @@ export class LanView {
     const { balls } = this;
     const selected = balls.find((b) => b.id === this.focusedBallId);
     const target = selected ?? lastRacing ?? balls.find((ball) => ball.rank === balls.length);
-    const reduceDetail = this.reduceCrowdDetail && this.state === 'running' && activeCount >= 128;
+    const reduceDetail = (hostCrowd || this.reduceCrowdDetail) && this.state === 'running' && activeCount >= 128;
     if (this.state === 'running' && before.seq !== this.elasticFrameSeq) {
       this.elasticFrameSeq = before.seq;
       if (before.state === 'running') {
@@ -845,7 +848,7 @@ export class LanView {
           : entities,
       scale,
       -1,
-      reduceDetail ? false : scene.stage.bubbleMine ? 'rail-outline' : true,
+      crowded || reduceDetail ? false : scene.stage.bubbleMine ? 'rail-outline' : true,
       view,
       usesGlassRails(scene.stage),
       scene.stage.art?.style === 'reversal-ladder'

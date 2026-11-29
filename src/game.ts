@@ -11,7 +11,7 @@ import { drawCelebration } from './celebration';
 import { Recorder } from './recorder';
 import { toast } from './ui';
 import { RenderCache } from './render-cache';
-import { RenderResolution } from './render-resolution';
+import { CROWDED_RACE_SIZE, RenderResolution } from './render-resolution';
 import { drawMarble, drawMarbleLabel } from './marble-art';
 import { MarbleElasticity } from './marble-elasticity';
 import { drawMantaPenalty } from './manta-penalty';
@@ -422,10 +422,11 @@ export class Game extends Race {
 
   private render() {
     if (!this.stage || !this.visible) return;
+    const crowded = this.state === 'running' && this.balls.length >= CROWDED_RACE_SIZE && !this.recording;
     const ctx = this.ctx,
       w = this.width,
       h = this.height,
-      d = this.renderResolution.ratio(devicePixelRatio);
+      d = this.renderResolution.ratio(devicePixelRatio, crowded);
     const pixelWidth = Math.max(1, Math.round(w * d)),
       pixelHeight = Math.max(1, Math.round(h * d));
     // Changing either dimension clears the canvas; resize and paint in the same callback.
@@ -474,7 +475,7 @@ export class Game extends Race {
       this.stage.exitBridge ? entities.filter((e) => e.shape.collisionLayer !== 2) : entities,
       scale,
       -1,
-      this.stage.bubbleMine ? 'rail-outline' : true,
+      crowded ? false : this.stage.bubbleMine ? 'rail-outline' : true,
       view,
       usesGlassRails(this.stage),
       this.stage.art?.style === 'reversal-ladder'

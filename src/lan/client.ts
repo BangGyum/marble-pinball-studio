@@ -514,7 +514,7 @@ async function connect() {
           rulesChanged =
             scene?.settings.order !== incoming.settings.order || scene?.settings.picks !== incoming.settings.picks,
           keepInputs = identity.role === 'host' && (pendingPreparations > 0 || inputTimer !== undefined);
-        scene = decodeScene(incoming);
+        scene = decodeScene(incoming, scene);
         view.setScene(scene);
         if (!keepInputs)
           dolphinPanel.setStage(scene.stage, scene.settings.dolphins ?? validateDolphins(undefined, scene.stage));

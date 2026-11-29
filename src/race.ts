@@ -178,13 +178,20 @@ export class Race {
   }
 
   finishSlowdown() {
-    const target = this.focusBall();
+    const remaining = this.balls.length - this.arrivals.length;
+    if (!remaining || this.winners.length) return 1;
+    // The deciding marble is near the finish exactly when enough unfinished marbles are near it.
+    let needed = Math.min(remaining, Math.max(1, this.range[1] - this.arrivals.length));
+    let allowedFar = remaining - needed;
     const goal = this.stage.goalArea;
-    return !this.winners.length &&
-      target &&
-      (goal ? raceProgress(this.stage, target) > -goal.radius - 2 : target.y > this.stage.goalY - 4)
-      ? 0.45
-      : 1;
+    for (const ball of this.balls) {
+      if (ball.rank) continue;
+      const near = goal ? raceProgress(this.stage, ball) > -goal.radius - 2 : ball.y > this.stage.goalY - 4;
+      if (near) {
+        if (--needed === 0) return 0.45;
+      } else if (--allowedFar < 0) return 1;
+    }
+    return 1;
   }
 
   advance() {

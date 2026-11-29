@@ -1,3 +1,5 @@
+export const CROWDED_RACE_SIZE = 100;
+
 export class RenderResolution {
   private cap = 2;
   private elapsed = 0;
@@ -7,8 +9,9 @@ export class RenderResolution {
   private calibrating = false;
   overloaded = false;
 
-  ratio(deviceRatio: number) {
-    return Math.min(deviceRatio, this.cap);
+  ratio(deviceRatio: number, crowded = false) {
+    // Bound raster work up front when a large field starts together on a high-DPI display.
+    return Math.min(deviceRatio, this.cap, crowded ? 1.25 : Infinity);
   }
 
   sample(milliseconds: number, active: boolean, deviceRatio: number, settled = false) {

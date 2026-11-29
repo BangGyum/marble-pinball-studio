@@ -43,18 +43,21 @@ export function encodeScene(scene: Scene): WireScene {
     }),
   };
 }
-export function decodeScene(wire: WireScene): Scene {
+export function decodeScene(wire: WireScene, previous?: Scene): Scene {
   const { customStage, ...scene } = wire;
+  // The host assigns a new race ID when preparing a map. Device revisions only replace live entities.
+  const stage = previous && previous.raceId === wire.raceId ? previous.stage : wire.stage;
   return {
     ...scene,
-    settings: { ...wire.settings, ...(customStage ? { stage: wire.stage } : {}) },
+    stage,
+    settings: { ...wire.settings, ...(customStage ? { stage } : {}) },
     entities: wire.entities.map((entity) => ({
       x: entity.x,
       y: entity.y,
       angle: entity.angle,
       life: entity.life,
       ...(entity.launcherPart ? { launcherPart: true } : {}),
-      shape: entity.shape ?? wire.stage.entities![entity.shapeIndex!].shape,
+      shape: entity.shape ?? stage.entities![entity.shapeIndex!].shape,
     })),
   };
 }

@@ -1047,23 +1047,23 @@ export class Box2dPhysics implements IPhysics {
       }
       for (const body of bodies) {
         if (this.bridgeBodies.has(body)) continue;
-        const p = body.GetPosition();
+        const { x, y } = body.GetPosition();
         let vx = 0,
           vy = 0,
           totalBlend = 0,
           gravityCompensation = 0;
         for (const { wind, pulse, blend: zoneBlend, speed, radial } of this.winds) {
           if (wind.type === 'directional') {
-            if (Math.abs(p.x - wind.x) > wind.width / 2 || Math.abs(p.y - wind.y) > wind.height / 2) continue;
+            if (Math.abs(x - wind.x) > wind.width / 2 || Math.abs(y - wind.y) > wind.height / 2) continue;
             const turbulence = wind.turbulence ?? 0;
-            const wobble = turbulence * Math.sin(this.windTime * 3.1 + p.x * 1.7 + p.y * 0.37);
+            const wobble = turbulence * Math.sin(this.windTime * 3.1 + x * 1.7 + y * 0.37);
             vx += (wind.velocityX * pulse + wobble) * zoneBlend;
-            vy += (wind.velocityY * pulse + turbulence * 0.35 * Math.cos(this.windTime * 2.3 + p.x)) * zoneBlend;
+            vy += (wind.velocityY * pulse + turbulence * 0.35 * Math.cos(this.windTime * 2.3 + x)) * zoneBlend;
             totalBlend += zoneBlend;
             gravityCompensation += zoneBlend * pulse;
           } else {
-            const dx = p.x - wind.x,
-              dy = p.y - wind.y,
+            const dx = x - wind.x,
+              dy = y - wind.y,
               distance = Math.hypot(dx, dy);
             if (distance < Math.max(0.1, wind.innerRadius ?? 0) || distance >= wind.radius) continue;
             vx += ((-dy / distance) * speed + (dx / distance) * radial) * zoneBlend;

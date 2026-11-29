@@ -183,13 +183,22 @@ export async function createRaceRoom(
     const snapshot = frame(entities),
       hasSprings = entities.some((e) => e.shape.type === 'box' && e.shape.spring);
     guidesSentAt = race.elapsed;
-    for (const [ws, client] of clients)
-      if (ws.bufferedAmount < 256 * 1024)
-        send(ws, {
-          ...snapshot,
-          ...(hasSprings ? { springs: race.springStatuses(client.session, entities) } : {}),
-          personalSpring: personalSpringStatus(client.session),
-        });
+    // Most viewers have identical controls. Encode the large position array once per distinct view.
+    const frames = new Map<string, string>();
+    for (const [ws, client] of clients) {
+      if (ws.bufferedAmount >= 256 * 1024) continue;
+      const controls = {
+        ...(hasSprings ? { springs: race.springStatuses(client.session, entities) } : {}),
+        personalSpring: personalSpringStatus(client.session),
+      };
+      const key = JSON.stringify(controls);
+      let data = frames.get(key);
+      if (data === undefined) {
+        data = JSON.stringify({ ...snapshot, ...controls });
+        frames.set(key, data);
+      }
+      send(ws, data);
+    }
     return race.state === 'running' && (hasSprings || activeSprings.size > 0);
   }
   function personalSpringStatus(session: RoomSession): NonNullable<Frame['personalSpring']> {

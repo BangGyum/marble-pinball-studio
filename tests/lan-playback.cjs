@@ -709,7 +709,8 @@ const springScene = {
   entities: [{ x: 13, y: 20, angle: 0, life: -1, shape: mapSpringShape }],
   fixed: [false],
 };
-const receiveScene = (value) => interactive.setScene(decodeScene(JSON.parse(JSON.stringify(encodeScene(value)))));
+const receiveScene = (value) =>
+  interactive.setScene(decodeScene(JSON.parse(JSON.stringify(encodeScene(value))), interactive.scene));
 ctx.measureText = (text) => ({ width: text.length * 7 });
 const drawSpringControls = () =>
   interactive.springControls.draw(ctx, interactive.entities, 0, 0, 1, 600, interactive.scene.stage);
@@ -766,9 +767,14 @@ assert.deepEqual(mapUses, [0]);
 assert.equal(used.length, personalUsesBefore);
 interactive.springControls.setStatuses([[0, 4900, false]]);
 const selectedShape = interactive.entities[0].shape;
+const readyStage = interactive.scene.stage;
 for (let revision = 2; revision <= 4; revision++) {
-  receiveScene({ ...springScene, revision });
-  assert.notEqual(interactive.entities[0].shape, selectedShape, 'wire decoding replaces shape references');
+  // Dynamic entities may arrive with an inline shape instead of an index into the stage.
+  const entities = revision === 4 ? structuredClone(springScene.entities) : springScene.entities;
+  receiveScene({ ...springScene, revision, entities });
+  assert.equal(interactive.scene.stage, readyStage, 'device revisions reuse the prepared background cache key');
+  if (revision === 4) assert.notEqual(interactive.entities[0].shape, selectedShape, 'inline shapes are decoded anew');
+  else assert.equal(interactive.entities[0].shape, selectedShape, 'indexed shapes reference the retained geometry');
   interactive.setSpringLayout({
     type: 'spring-layout',
     raceId: springScene.raceId,
@@ -793,6 +799,7 @@ assert.equal(interactive.springControls.selected, -1, 'real device changes still
 receiveScene({ ...springScene, revision: 6 });
 selectMapSpring();
 receiveScene({ ...springScene, raceId: 'next-spring-race', revision: 7 });
+assert.notEqual(interactive.scene.stage, readyStage, 'a newly prepared map uses its own stage geometry');
 assert.equal(interactive.springControls.selected, -1, 'a new race clears selection even with identical devices');
 console.log(
   'PASS selected map spring, cooldown and Space target survive decoded placement updates before and after draw'

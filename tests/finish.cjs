@@ -23,6 +23,28 @@ const stage = {
   entities: [],
   goalArea: { x: 10, y: 10, radius: 2 },
 };
+// The slowdown must match the position of the deciding marble for both finish shapes and either pick order.
+{
+  const race = new Race();
+  for (const goalArea of [undefined, stage.goalArea]) {
+    race.stage = { ...stage, goalArea };
+    race.balls = [10, 14, 27, 30, 26, 14].map((y, id) => ({ id, x: 10, y }));
+    for (let arrived = 0; arrived <= race.balls.length; arrived++) {
+      race.arrivals = race.balls.slice(0, arrived);
+      race.balls.forEach((ball, i) => {
+        ball.rank = i < arrived ? i + 1 : undefined;
+      });
+      for (let pick = 1; pick <= race.balls.length; pick++) {
+        race.range = [1, pick];
+        const target = race.focusBall();
+        const near =
+          target && (goalArea ? raceProgress(race.stage, target) > -goalArea.radius - 2 : target.y > stage.goalY - 4);
+        assert.equal(race.finishSlowdown(), near ? 0.45 : 1);
+      }
+    }
+  }
+}
+
 assert.equal(finishFraction(stage, { x: 6, y: 10 }, { x: 11, y: 10 }), 0.4);
 assert.equal(
   finishFraction(stage, { x: 6, y: 10 }, { x: 14, y: 10 }),

@@ -29,6 +29,7 @@ global.OffscreenCanvas = class {
     this.width = width;
     this.height = height;
     this.ctx = context();
+    this.ctx.canvas = this;
     bitmaps.push(this);
   }
   getContext() {
@@ -329,11 +330,19 @@ assert.ok(
   bitmaps.at(-1).width * bitmaps.at(-1).height <= 16 * 1024 * 1024,
   'large custom backgrounds stay within the per-image budget'
 );
-capped.draw(ctx, {}, 'express', { x: 0, y: -30, width: 64, height: 183, density: 36 }, () => {});
+const { drawExpressArt } = require('../src/express-art.ts');
+const { switchbackExpress } = require('../src/data/switchback-express.ts');
+const beforeExpress = bitmaps.length;
+drawExpressArt(ctx, switchbackExpress);
+const expressLayers = bitmaps.slice(beforeExpress);
+assert.equal(expressLayers.length, 2, 'the track bed is masked once when baking the background');
+for (const layer of expressLayers) assert.ok(layer.width * layer.height <= 6 * 1024 * 1024);
+calls.length = 0;
+drawExpressArt(ctx, switchbackExpress);
+assert.equal(bitmaps.length, beforeExpress + 2, 'later frames reuse the background');
 assert.deepEqual(
-  [bitmaps.at(-1).width, bitmaps.at(-1).height],
-  [2304, 6588],
-  'the normal express map retains its original resolution'
+  calls.map(([method]) => method),
+  ['drawImage']
 );
 console.log('PASS shared background pixel budget, LRU eviction and normal-map quality');
 
@@ -660,6 +669,35 @@ assert.equal(entityReads, 1, 'spring status calculation reuses the rendered enti
 console.log('PASS idle cadence, immediate input, camera, recording, celebration and single entity read');
 
 {
+  const previousDpr = global.devicePixelRatio;
+  global.devicePixelRatio = 2;
+  try {
+    for (const Type of [Game, LanView]) {
+      const renderer = new Type({ ...canvas });
+      if (renderer instanceof Game) {
+        renderer.stage = game.stage;
+        renderer.physics.getEntities = () => [];
+      }
+      const paint = () => {
+        if (renderer instanceof Game) renderer.render();
+        else renderer.draw(16);
+        return renderer.canvas.width / renderer.width;
+      };
+      renderer.state = 'running';
+      renderer.balls = Array.from({ length: 99 }, (_, id) => ({ id, name: String(id), color: '#fff', x: 10, y: 5 }));
+      assert.equal(paint(), 2, 'smaller races keep device density');
+      renderer.balls.push({ ...renderer.balls[0], id: 99 });
+      assert.equal(paint(), 1.25, '100-marble races cap the backing bitmap on the first frame');
+      renderer.recording = true;
+      assert.equal(paint(), 2, 'recording keeps its original bitmap density');
+    }
+  } finally {
+    global.devicePixelRatio = previousDpr;
+  }
+  console.log('PASS solo and LAN high-DPI crowd rendering and recording');
+}
+
+{
   const launcherGame = new Game(canvas);
   launcherGame.stage = { title: 'Launcher draw', goalY: 40, entities: [] };
   launcherGame.state = 'running';
@@ -764,6 +802,16 @@ crowd.cache.drawBall = (_ctx, ball, _scale, _dpr, _x, _y, _squash, showLabel) =>
 };
 crowd.draw(1);
 assert.equal(crowdLabels.length, 300, 'a fast spectator gets all labels');
+crowd.canControl = true;
+crowdLabels.length = 0;
+crowd.draw(1);
+assert.deepEqual(crowdLabels, [17], 'the host batches a 300-marble field and keeps the followed label from launch');
+crowd.recording = true;
+crowdLabels.length = 0;
+crowd.draw(1);
+assert.equal(crowdLabels.length, 300, 'recording preserves labels at full field size');
+crowd.recording = false;
+crowd.canControl = false;
 for (let now = 1; now <= 1201; now += 30) crowd.frame(now);
 crowdLabels.length = 0;
 calls.length = 0;

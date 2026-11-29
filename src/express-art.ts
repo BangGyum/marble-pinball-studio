@@ -108,7 +108,46 @@ function pine(ctx: Context, x: number, y: number, height: number) {
     ctx.fill();
   }
 }
-function paint(ctx: Context, stage: StageDef) {
+function paintTrackBed(ctx: Context) {
+  for (const [index, track] of expressTracks.entries()) {
+    samples(track, 1.05, (x, y, angle) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.fillStyle = sceneColor('#080f15');
+      ctx.fillRect(-0.35, -track.halfWidth + 0.15, 0.7, track.halfWidth * 2 - 0.3);
+      const wood = ctx.createLinearGradient(-0.24, 0, 0.24, 0);
+      wood.addColorStop(0, sceneColor('#8d6748'));
+      wood.addColorStop(0.25, sceneColor('#665039'));
+      wood.addColorStop(1, sceneColor('#2c2824'));
+      ctx.fillStyle = wood;
+      ctx.fillRect(-0.24, -track.halfWidth + 0.25, 0.48, track.halfWidth * 2 - 0.5);
+      for (const side of [-1, 1]) bolt(ctx, 0, side * (track.halfWidth - 0.5), 0.08);
+      ctx.restore();
+    });
+    // Thin floor inlays, visually distinct from cyan collision rails.
+    path(ctx, track.points);
+    ctx.strokeStyle = sceneColor(index ? '#dcba6950' : '#72e5e51c');
+    ctx.lineWidth = track.halfWidth * 1.5;
+    ctx.stroke();
+    ctx.beginPath();
+    samples(track, 0.35, (x, y, angle) => {
+      const nx = -Math.sin(angle),
+        ny = Math.cos(angle),
+        dx = Math.cos(angle) * 0.22,
+        dy = Math.sin(angle) * 0.22;
+      for (const side of [-1, 1]) {
+        const offset = side * (track.halfWidth - 0.65);
+        ctx.moveTo(x + nx * offset - dx, y + ny * offset - dy);
+        ctx.lineTo(x + nx * offset + dx, y + ny * offset + dy);
+      }
+    });
+    ctx.strokeStyle = sceneColor('#a6c3c9');
+    ctx.lineWidth = 0.1;
+    ctx.stroke();
+  }
+}
+function paint(ctx: Context, stage: StageDef, cacheFloor = false) {
   ctx.save();
   // Arched viaducts sit behind the track; they never masquerade as playable ledges.
   for (const [x, y] of [
@@ -227,43 +266,16 @@ function paint(ctx: Context, stage: StageDef) {
     ctx.closePath();
   }
   ctx.clip();
-  for (const [index, track] of expressTracks.entries()) {
-    samples(track, 1.05, (x, y, angle) => {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(angle);
-      ctx.fillStyle = sceneColor('#080f15');
-      ctx.fillRect(-0.35, -track.halfWidth + 0.15, 0.7, track.halfWidth * 2 - 0.3);
-      const wood = ctx.createLinearGradient(-0.24, 0, 0.24, 0);
-      wood.addColorStop(0, sceneColor('#8d6748'));
-      wood.addColorStop(0.25, sceneColor('#665039'));
-      wood.addColorStop(1, sceneColor('#2c2824'));
-      ctx.fillStyle = wood;
-      ctx.fillRect(-0.24, -track.halfWidth + 0.25, 0.48, track.halfWidth * 2 - 0.5);
-      for (const side of [-1, 1]) bolt(ctx, 0, side * (track.halfWidth - 0.5), 0.08);
-      ctx.restore();
-    });
-    // Thin floor inlays, visually distinct from cyan collision rails.
-    path(ctx, track.points);
-    ctx.strokeStyle = sceneColor(index ? '#dcba6950' : '#72e5e51c');
-    ctx.lineWidth = track.halfWidth * 1.5;
-    ctx.stroke();
-    samples(track, 0.35, (x, y, angle) => {
-      const nx = -Math.sin(angle),
-        ny = Math.cos(angle),
-        dx = Math.cos(angle) * 0.22,
-        dy = Math.sin(angle) * 0.22;
-      for (const side of [-1, 1]) {
-        const offset = side * (track.halfWidth - 0.65);
-        path(ctx, [
-          [x + nx * offset - dx, y + ny * offset - dy],
-          [x + nx * offset + dx, y + ny * offset + dy],
-        ]);
-        ctx.strokeStyle = sceneColor('#a6c3c9');
-        ctx.lineWidth = 0.1;
-        ctx.stroke();
-      }
-    });
+  if (cacheFloor) {
+    // Clip a single raster, rather than every sleeper and bolt against the full winding track.
+    const raster = new OffscreenCanvas(ctx.canvas.width, ctx.canvas.height);
+    const floor = raster.getContext('2d')!;
+    floor.setTransform(ctx.getTransform());
+    paintTrackBed(floor);
+    ctx.resetTransform();
+    ctx.drawImage(raster, 0, 0);
+  } else {
+    paintTrackBed(ctx);
   }
   ctx.restore();
   // The rail bevel uses exactly the same side and depth as the collision backing.
@@ -362,8 +374,8 @@ export function drawExpressArt(ctx: Context, stage: StageDef, cacheBackground = 
     ctx,
     stage,
     'express',
-    { x: 0, y: -30, width: stage.width ?? 64, height: stage.goalY + 35, density: 36 },
-    (target) => paint(target, stage)
+    { x: 0, y: -30, width: stage.width ?? 64, height: stage.goalY + 35, density: 24, maxPixels: 6 * 1024 * 1024 },
+    (target) => paint(target, stage, true)
   );
 }
 export function drawExpressDevices(ctx: Context, entities: MapEntityState[], view?: ViewBounds) {
