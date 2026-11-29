@@ -233,11 +233,16 @@ function updateWinners(scene: Scene, frame: Frame) {
   });
   while (winnerList.children.length > winners.length) winnerList.lastElementChild!.remove();
 }
-function updateRaceUI() {
+let lastStandingsUpdate = -Infinity;
+function updateRaceUI(stateChanged: boolean) {
   if (!scene || !frame) return;
   updateWinners(scene, frame);
   updateControls();
-  updateStandings();
+  const now = performance.now();
+  if (stateChanged || frame.state !== 'running' || frame.balls.length < 64 || now - lastStandingsUpdate >= 500) {
+    updateStandings();
+    lastStandingsUpdate = now;
+  }
   el('count').textContent = scene.balls.length + '개의 구슬';
   el('map-caption').textContent = scene.stage.title;
   el('status').textContent =
@@ -533,7 +538,7 @@ async function connect() {
           if (incoming.state !== 'running') view.onBoost(false);
         }
         if (performance.now() - uiUpdate > 200 || stateChanged) {
-          updateRaceUI();
+          updateRaceUI(stateChanged);
           uiUpdate = performance.now();
         } else if (springChanged) updatePersonalSpring();
       } else if (incoming.type === 'identity') {

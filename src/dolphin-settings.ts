@@ -142,6 +142,7 @@ export class DolphinSettingsPanel {
     this.sync();
   }
   setLocked(locked: boolean) {
+    if (this.locked === locked) return;
     this.locked = locked;
     this.sync();
   }

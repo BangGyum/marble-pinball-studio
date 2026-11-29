@@ -148,6 +148,27 @@ assert.ok(
 );
 console.log('PASS live speed transitions and finish slow motion without playback stalls');
 
+// An ordered channel can deliver five 50ms snapshots together after a short stall.
+const burst = new SnapshotPlayback();
+const pendingBurst = [];
+let lastBurstPose = -1;
+let stillSince = 0;
+let worstBurstHold = 0;
+for (let tick = 0; tick < 60 * 12; tick++) {
+  const ms = (tick * 1000) / 60;
+  if (tick % 3 === 0) pendingBurst.push(frame(tick / 60, tick + 1));
+  if (tick % 84 >= 15 || tick < 84) {
+    for (const packet of pendingBurst) burst.push(packet, ms);
+    pendingBurst.length = 0;
+  }
+  const pose = burst.sample(ms)?.elapsed ?? 0;
+  if (pose > lastBurstPose) stillSince = ms;
+  assert.ok(pose >= lastBurstPose && pose <= tick / 60);
+  if (tick >= 84 * 2) worstBurstHold = Math.max(worstBurstHold, ms - stillSince);
+  lastBurstPose = pose;
+}
+assert.ok(worstBurstHold < 75, 'recurring 250ms bursts should not repeatedly freeze playback: ' + worstBurstHold);
+
 const playback = new SnapshotPlayback();
 playback.push(frame(0, 1, 'ready'), 0);
 assert.equal(playback.sample(0).elapsed, 0);
@@ -322,6 +343,22 @@ assert.ok(
 metadataView.setScene({ ...structuredClone(scene), raceId: 'next-race', revision: 3 });
 assert.equal(metadataView.playback.sample(300), undefined, 'a genuinely new race still clears old frames');
 console.log('PASS spring placement metadata preserves playback while a new race resets it');
+
+const observer = new LanView(canvas);
+observer.setScene(scene);
+observer.setSpringLayout({ type: 'spring-layout', raceId: scene.raceId, springs: [peerSpring] });
+observer.playback.push(frame(0, 1), 0);
+observer.playback.push(frame(0.1, 2), 100);
+observer.draw(100);
+const firedLayout = { type: 'spring-layout', raceId: scene.raceId, springs: [{ ...peerSpring, activatedAt: 0.1 }] };
+observer.setSpringLayout(firedLayout);
+observer.draw(101);
+assert.equal(observer.displayedElapsed, 0.1, 'a peer activation can only advance to a received pose');
+observer.playback.push(frame(0.1 + 1 / 60, 3), 117);
+observer.draw(117);
+assert.equal(observer.displayedElapsed, 0.1 + 1 / 60, 'observers immediately display the first authoritative stroke');
+observer.setSpringLayout(firedLayout);
+assert.equal(observer.firstSpringStroke, undefined, 'repeated layouts do not retrigger the catch-up');
 
 const strokeView = new LanView(canvas);
 strokeView.setScene(scene);

@@ -1,6 +1,6 @@
 import { acceptsSpringSpace, SpringControls } from '../spring-controls';
 import { drawEntities } from '../draw';
-import { drawGoalArea, racingByProgress } from '../finish';
+import { drawGoalArea, raceProgress, racingByProgress } from '../finish';
 import { bridgeBallOpacity, drawMapArt, drawMapOverlay, usesGlassRails } from '../map-art';
 import { drawWind } from '../wind-render';
 import { drawWater } from '../water-render';
@@ -33,6 +33,7 @@ export class LanView {
   }
   set focusedBallId(value: number | null) {
     this.focusedId = value;
+    this.minimapDotsAt = -Infinity;
     this.renderDirty = true;
   }
   canControl = false;
@@ -90,6 +91,8 @@ export class LanView {
   private camera = { x: 12.85, y: 4 };
   private manual: { x: number; y: number } | null = null;
   private minimap = { x: 16, y: 26, w: 115, h: 400, scale: 4 };
+  private minimapDots?: OffscreenCanvasRenderingContext2D;
+  private minimapDotsAt = -Infinity;
   private width = 1000;
   private height = 600;
   private winnerAt = 0;
@@ -500,6 +503,7 @@ export class LanView {
       this.elasticFrameSeq = -1;
     }
     if (this.scene?.raceId !== scene.raceId) {
+      this.minimapDotsAt = -Infinity;
       this.springPending = undefined;
       this.placementTouches.clear();
       this.springPlacement?.cancel();
@@ -553,9 +557,13 @@ export class LanView {
   }
   setSpringLayout({ raceId, springs }: SpringLayout) {
     if (raceId !== this.scene?.raceId) return;
-    if (this.personalSpring?.state === 'placed') {
-      const own = springs.find((spring) => spring.id === this.personalSpring?.id);
-      if (own?.activatedAt !== undefined) this.firstSpringStroke = own.activatedAt + 1 / 60;
+    const waiting = new Set(
+      this.placedSprings.filter((spring) => spring.activatedAt === undefined).map((spring) => spring.id)
+    );
+    for (const spring of springs) {
+      // Bring every viewer to the first confirmed physics step of a newly fired spring.
+      if (spring.activatedAt !== undefined && waiting.has(spring.id))
+        this.firstSpringStroke = Math.max(this.firstSpringStroke ?? 0, spring.activatedAt + 1 / 60);
     }
     // Another player's layout can arrive before the buffered canvas finishes a return stroke.
     const ids = new Set(springs.map((spring) => spring.id));
@@ -729,6 +737,9 @@ export class LanView {
       if (!this.reducedMotion?.matches) this.drainCueAt = now;
     }
     const launcherDrawing = this.launcherDrawing(before, after);
+    let lastRacing: Ball | undefined;
+    let lastProgress = Infinity;
+    let activeCount = 0;
     after.balls.forEach((_, i) => {
       const a = before.balls[i],
         b = after.balls[i],
@@ -738,6 +749,14 @@ export class LanView {
       ball.y = snap ? b[2] : mix(a[2], b[2]);
       ball.angle = snap ? b[3] : mix(a[3], b[3]);
       ball.rank = (t >= 1 ? b[4] : a[4]) || undefined;
+      if (!ball.rank) {
+        activeCount++;
+        const progress = raceProgress(scene.stage, ball);
+        if (!lastRacing || progress < lastProgress || (progress === lastProgress && ball.id > lastRacing.id)) {
+          lastRacing = ball;
+          lastProgress = progress;
+        }
+      }
       ball.onBridge = snap ? (after.bridgeIds?.includes(b[0]) ?? false) : bridgeIds.has(a[0]);
       ball.mantaCaughtAt = undefined;
     });
@@ -747,8 +766,7 @@ export class LanView {
     }
     const { balls } = this;
     const selected = balls.find((b) => b.id === this.focusedBallId);
-    const active = this.racing();
-    const target = selected ?? active.at(-1) ?? balls.find((ball) => ball.rank === balls.length);
+    const target = selected ?? lastRacing ?? balls.find((ball) => ball.rank === balls.length);
     this.cameraMoving = false;
     const scale = this.viewScale();
     if (this.springPlacement?.active) {
@@ -814,7 +832,8 @@ export class LanView {
     const showOwnPress =
       this.springConnected &&
       this.state === 'running' &&
-      (this.springPending?.state === 'used' || this.firstSpringStroke !== undefined);
+      (this.springPending?.state === 'used' ||
+        (this.firstSpringStroke !== undefined && this.personalSpring?.state === 'used'));
     if (scene.stage.exitBridge) {
       drawPlacedSprings(
         ctx,
@@ -896,7 +915,7 @@ export class LanView {
       ctx.fillText(scene.stage.art?.style === 'switchback-express' ? '200 OK' : 'FINISH', 1, scene.stage.goalY - 0.4);
     }
     this.cache.beginFrame();
-    const showLabels = w > 600 || active.length < 40;
+    const showLabels = w > 600 || activeCount < 40;
     for (const ball of balls) {
       if (ball.rank && ball !== selected) continue;
       const labelMargin = Math.max(1, (ball.name.length * 17) / scale);
@@ -951,7 +970,7 @@ export class LanView {
     ctx.textAlign = 'right';
     ctx.font = '12px sans-serif';
     ctx.fillStyle = '#728393';
-    ctx.fillText(balls.length - active.length + ' / ' + balls.length + ' 도착', w - 24, h - 20);
+    ctx.fillText(balls.length - activeCount + ' / ' + balls.length + ' 도착', w - 24, h - 20);
     if (this.recording) {
       ctx.fillStyle = '#ff777d';
       ctx.beginPath();
@@ -1000,14 +1019,25 @@ export class LanView {
     drawMapOverlay(ctx, scene.stage, entities, scale, true, undefined, elapsed);
     if (this.state === 'ready' && this.dolphinPreview)
       this.dolphinRenderer.guides(ctx, scene.stage, this.dolphins, scale, true);
-    for (const ball of this.balls)
-      if (!ball.rank) {
-        ctx.globalAlpha = bridgeBallOpacity(scene.stage, ball);
-        ctx.fillStyle = ball.id === this.focusedBallId ? '#fff3a8' : ball.color;
-        ctx.beginPath();
-        ctx.arc(ball.x, ball.y, Math.max(0.23, (ball.id === this.focusedBallId ? 2.5 : 1.4) / scale), 0, Math.PI * 2);
-        ctx.fill();
+    if (this.balls.length >= 64 && this.state === 'running' && typeof OffscreenCanvas !== 'undefined') {
+      const density = Math.min(devicePixelRatio, 2);
+      const width = Math.max(1, Math.ceil(m.w * density));
+      const height = Math.max(1, Math.ceil(m.h * density));
+      let dots = this.minimapDots;
+      if (!dots || dots.canvas.width !== width || dots.canvas.height !== height) {
+        dots = this.minimapDots = new OffscreenCanvas(width, height).getContext('2d')!;
+        this.minimapDotsAt = -Infinity;
       }
+      // The overview is small. Refresh its markers at 15Hz while the main view and camera stay live.
+      if (this.lastDraw - this.minimapDotsAt >= 1000 / 15) {
+        dots.setTransform(1, 0, 0, 1, 0, 0);
+        dots.clearRect(0, 0, width, height);
+        dots.scale(scale * density, scale * density);
+        this.drawMinimapDots(dots, scene.stage, scale);
+        this.minimapDotsAt = this.lastDraw;
+      }
+      ctx.drawImage(dots.canvas, 0, 0, width / (scale * density), height / (scale * density));
+    } else this.drawMinimapDots(ctx, scene.stage, scale);
     ctx.globalAlpha = 1;
     ctx.strokeStyle = '#65efda70';
     ctx.lineWidth = 1 / scale;
@@ -1026,5 +1056,20 @@ export class LanView {
     ctx.font = '10px sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText('MAP OVERVIEW', m.x, 15);
+  }
+  private drawMinimapDots(
+    ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+    stage: StageDef,
+    scale: number
+  ) {
+    for (const ball of this.balls) {
+      if (ball.rank) continue;
+      const selected = ball.id === this.focusedBallId;
+      ctx.globalAlpha = bridgeBallOpacity(stage, ball);
+      ctx.fillStyle = selected ? '#fff3a8' : ball.color;
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, Math.max(0.23, (selected ? 2.5 : 1.4) / scale), 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 }

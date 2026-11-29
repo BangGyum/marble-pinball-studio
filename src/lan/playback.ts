@@ -1,7 +1,8 @@
 import type { Frame } from './protocol';
 
 const MIN_BUFFER = 1 / 30;
-const MAX_BUFFER = 0.12;
+// Keep enough confirmed poses for an ordered channel that repeatedly delivers a burst.
+const MAX_BUFFER = 0.32;
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 // Advance one continuous simulation-time cursor; packet arrivals must never reset it.
@@ -32,8 +33,11 @@ export class SnapshotPlayback {
     }
     if (previous?.state === 'running' && frame.state === 'running') {
       // Cover the longest recent arrival gap plus half a 60 Hz tick. Release spare time gradually.
-      const gap = Math.max(0, now - this.received, frame.time - previous.time) / 1000;
-      this.bufferSeconds = clamp(Math.max(gap + 1 / 120, this.bufferSeconds - gap * 0.025), MIN_BUFFER, MAX_BUFFER);
+      const arrivalGap = (now - this.received) / 1000;
+      const sendGap = (frame.time - previous.time) / 1000;
+      const gap = Math.max(0, arrivalGap, sendGap);
+      const limit = arrivalGap - sendGap > 0.08 ? MAX_BUFFER : 0.12;
+      this.bufferSeconds = Math.max(clamp(gap + 1 / 120, MIN_BUFFER, limit), this.bufferSeconds - gap * 0.025);
     }
     this.frames.push(frame);
     if (this.frames.length > 20) this.frames.shift();
@@ -45,6 +49,7 @@ export class SnapshotPlayback {
     if (!latest) return;
     const dt = this.lastNow === undefined ? 0 : Math.max(0, (now - this.lastNow) / 1000);
     const baseRate = latest.playbackRate ?? 1;
+    if (dt > 0.5) this.bufferSeconds = MIN_BUFFER;
     const buffer = this.bufferSeconds * baseRate;
     this.lastNow = now;
     if (!this.started || dt > 0.5) {
@@ -57,7 +62,7 @@ export class SnapshotPlayback {
         const age = clamp((now - this.received) / 1000, 0, this.bufferSeconds);
         const desired = latest.elapsed + age * baseRate - buffer;
         // Correct long-term clock drift gently, not the frame-to-frame arrival jitter.
-        const desiredRate = 1 + clamp((desired - (this.cursor + dt * baseRate)) / baseRate, -0.1, 0.1);
+        const desiredRate = 1 + clamp((desired - (this.cursor + dt * baseRate)) / baseRate, -0.2, 0.1);
         this.rate += (desiredRate - this.rate) * (1 - Math.exp(-dt / 0.25));
       }
       this.cursor = clamp(this.cursor + dt * baseRate * this.rate, first.elapsed, latest.elapsed);
