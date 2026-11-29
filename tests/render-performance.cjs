@@ -741,6 +741,81 @@ assert.equal(item.x, 10, 'omitted translations return reusable entities to their
 assert.equal(scene.entities[0].x, 10, 'render interpolation never mutates the network scene');
 console.log('PASS LAN entity reuse, per-frame lookup caching and translation reset');
 
+const crowd = new LanView(canvas);
+const crowdBalls = Array.from({ length: 300 }, (_, id) => ({
+  id,
+  name: '구슬 ' + id,
+  color: `hsl(${(id * 137.508) % 360} 85% 72%)`,
+}));
+const crowdScene = { ...scene, entities: [], fixed: [], balls: crowdBalls };
+crowd.setScene(crowdScene);
+crowd.push({
+  ...frame,
+  state: 'running',
+  balls: crowdBalls.map(({ id }) => [id, 10 + (id % 10) * 0.6, 5, 0, 0]),
+  angles: [],
+  positions: [],
+});
+crowd.focusedBallId = 17;
+const crowdLabels = [];
+crowd.cache.drawBall = (_ctx, ball, _scale, _dpr, _x, _y, _squash, showLabel) => {
+  if (showLabel) crowdLabels.push(ball.id);
+  return true;
+};
+crowd.draw(1);
+assert.equal(crowdLabels.length, 300, 'a fast spectator gets all labels');
+for (let now = 1; now <= 1201; now += 30) crowd.frame(now);
+crowdLabels.length = 0;
+calls.length = 0;
+crowd.draw(1217);
+assert.deepEqual(crowdLabels, [17], 'an overloaded spectator still draws the tracked marble label');
+assert.equal(
+  calls.filter(([method, , , radius]) => method === 'arc' && radius === 0.25).length,
+  299,
+  'the other marbles are still drawn at their normal size'
+);
+assert.equal(crowd.crowdColors.size, 36, 'the 300 marble colors share a bounded set of draw calls');
+const drawTimes = [];
+const drawCrowdFrame = crowd.draw;
+crowd.draw = (now) => drawTimes.push(now);
+crowd.drawPressedSpring();
+assert.equal(drawTimes.length, 1, 'a crowded spectator paints the local press inside the input task');
+crowd.frame(drawTimes[0] + 1);
+assert.equal(drawTimes.length, 1, 'a nearly simultaneous animation callback does not paint twice');
+crowd.frame(drawTimes[0] + 17);
+assert.equal(drawTimes.length, 2, 'normal frame rendering resumes');
+crowd.draw = drawCrowdFrame;
+crowd.setScene({ ...crowdScene, raceId: 'next-race' });
+assert.equal(crowd.reduceCrowdDetail, false, 'each new race can use the full visual detail again');
+console.log('PASS overloaded LAN spectator keeps every marble visible and preserves the focus label');
+
+const originalPath2D = global.Path2D;
+global.Path2D = class {
+  circles = [];
+  moveTo() {}
+  arc(x, y, radius) {
+    this.circles.push([x, y, radius]);
+  }
+};
+try {
+  const pin = { x: 10, y: 12, angle: 0, life: -1, shape: { type: 'circle', radius: 0.18 } };
+  crowd.setScene({ ...crowdScene, entities: [{ ...pin, y: 11 }, pin, { ...pin, x: 14 }], fixed: [false, true, true] });
+  const pins = crowd.fixedPinPaths();
+  assert.deepEqual(
+    pins.remaining.map(({ y }) => y),
+    [11],
+    'a moving pin stays on the live path'
+  );
+  assert.deepEqual(pins.paths.get('#59eada').circles, [
+    [10, 12, 0.18],
+    [14, 12, 0.18],
+  ]);
+  assert.equal(crowd.fixedPinPaths(), pins, 'fixed pin paths are reused until the scene changes');
+} finally {
+  if (originalPath2D) global.Path2D = originalPath2D;
+  else delete global.Path2D;
+}
+
 const motion = { matches: false };
 global.matchMedia = () => motion;
 try {

@@ -256,6 +256,13 @@ body[data-role="viewer"] #game-view {
 #ranking-toggle {
   display: none;
 }
+#ranking-list.large-roster {
+  contain: layout paint;
+}
+#ranking-list.large-roster li {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 20px;
+}
 @media (max-width: 600px) {
   #ranking-toggle {
     display: block;

@@ -52,12 +52,26 @@ export function drawEntities(
   // Small distant geometry keeps its bright edges without per-frame shadow filters.
   const outlined = glow === 'rail-outline' && scale >= 32;
   glow = !!glow && scale >= 32;
+  const plainCircles = !glow && !glass;
+  if (plainCircles) {
+    ctx.save();
+    ctx.shadowBlur = 0;
+  }
   entities.forEach((e, i) => {
     const shape = e.shape;
     if (shape.hidden && i !== selected) return;
     // A map overlay can supply the complete spring/boost skin, including at minimap scale.
     if (customDevices && shape.type === 'box' && (shape.spring || shape.boostSpeed !== undefined) && i !== selected)
       return;
+    if (plainCircles && shape.type === 'circle' && !shape.launcher && i !== selected) {
+      const r = shape.radius + 16 / scale;
+      if (view && (e.x + r < view.left || e.x - r > view.right || e.y + r < view.top || e.y - r > view.bottom)) return;
+      ctx.fillStyle = sceneColor(shape.color ?? '#59eada');
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, shape.radius, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
     let bounds: ViewBounds | undefined;
     if (view) {
       // Conservative viewport in the entity's local coordinates, including the glow.
@@ -289,4 +303,5 @@ export function drawEntities(
     }
     ctx.restore();
   });
+  if (plainCircles) ctx.restore();
 }

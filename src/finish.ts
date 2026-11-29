@@ -1,6 +1,7 @@
 import type { StageDef } from './stage-def';
 import type { Ball } from './race';
 import { sceneColor } from './scene-theme';
+import type { ViewBounds } from './art-visibility';
 
 type Point = { x: number; y: number };
 
@@ -38,14 +39,24 @@ export function circleEntryFraction(x: number, y: number, dx: number, dy: number
 export function drawGoalArea(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   stage: StageDef,
-  scale: number
+  scale: number,
+  view?: ViewBounds
 ) {
   const goal = stage.goalArea;
   if (!goal)
     return (
       (stage.art?.style === 'bounce-stairs' || stage.art?.style === 'dot-wave') &&
-      drawCheckeredFinish(ctx, stage, scale)
+      drawCheckeredFinish(ctx, stage, scale, view)
     );
+  const extent = goal.radius + 0.5;
+  if (
+    view &&
+    (goal.x + extent < view.left ||
+      goal.x - extent > view.right ||
+      goal.y + extent < view.top ||
+      goal.y - extent > view.bottom)
+  )
+    return true;
   ctx.save();
   ctx.shadowBlur = 0;
   ctx.setLineDash([]);
@@ -80,10 +91,13 @@ export function drawGoalArea(
 function drawCheckeredFinish(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   stage: StageDef,
-  scale: number
+  scale: number,
+  view?: ViewBounds
 ) {
   const contour = stage.art!.contours[0];
   const y = stage.goalY;
+  const columns = stage.art?.style === 'dot-wave' ? 32 : 10;
+  if (view && y < view.top - 1 / scale) return true;
   let left = Infinity,
     right = -Infinity;
   for (let i = 0, j = contour.length - 1; i < contour.length; j = i++) {
@@ -95,11 +109,11 @@ function drawCheckeredFinish(
     right = Math.max(right, x);
   }
   if (left >= right) return false;
+  const cell = (right - left) / columns;
+  if (view && y - 2 * cell - 16 / scale > view.bottom) return true;
 
   ctx.save();
   ctx.shadowBlur = 0;
-  const columns = stage.art?.style === 'dot-wave' ? 32 : 10;
-  const cell = (right - left) / columns;
   for (let row = 0; row < 2; row++)
     for (let col = 0; col < columns; col++) {
       ctx.fillStyle = sceneColor((row + col) % 2 ? '#17212b' : '#e8faf3');

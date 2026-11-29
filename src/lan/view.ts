@@ -3,7 +3,9 @@ import { drawEntities } from '../draw';
 import { drawGoalArea, raceProgress, racingByProgress } from '../finish';
 import { bridgeBallOpacity, drawMapArt, drawMapOverlay, usesGlassRails } from '../map-art';
 import { drawWind } from '../wind-render';
+import type { ViewBounds } from '../art-visibility';
 import { drawWater } from '../water-render';
+import { sceneColor } from '../scene-theme';
 import { drawCelebration } from '../celebration';
 import { drawFunnelEntryCue } from '../funnel-art';
 import { RenderCache } from '../render-cache';
@@ -75,6 +77,7 @@ export class LanView {
   private firstSpringStroke?: number;
   private lastDraw = 0;
   private lastFrameDraw = -Infinity;
+  private lastPressDraw = -Infinity;
   private visible = true;
   private renderDirty = true;
   private cameraMoving = false;
@@ -84,6 +87,9 @@ export class LanView {
   private bridgeIds = new WeakMap<Frame, Set<number>>();
   private cache = new RenderCache();
   private renderResolution = new RenderResolution();
+  reduceCrowdDetail = false;
+  private crowdColors?: Map<string, Ball[]>;
+  private fixedPins?: { remaining: MapEntityState[]; paths: Map<string, Path2D> };
   private resolutionAt = 0;
   private marbleElasticity = new MarbleElasticity();
   private elasticFrameSeq = -1;
@@ -504,6 +510,9 @@ export class LanView {
     }
     if (this.scene?.raceId !== scene.raceId) {
       this.minimapDotsAt = -Infinity;
+      this.reduceCrowdDetail = false;
+      this.lastPressDraw = -Infinity;
+      this.crowdColors = undefined;
       this.springPending = undefined;
       this.placementTouches.clear();
       this.springPlacement?.cancel();
@@ -541,6 +550,7 @@ export class LanView {
     if (this.dolphinOverview && this.state === 'ready') this.showDolphinLayout(false);
     this.renderDirty = true;
     this.entities = scene.entities.map((entity) => ({ ...entity }));
+    this.fixedPins = undefined;
     this.positions = new WeakMap();
     this.bridgeIds = new WeakMap();
     this.minimapStage = {
@@ -612,6 +622,13 @@ export class LanView {
         : Math.min(this.width / 20, this.height / 13, 70)) * this.zoom
     );
   }
+  drawPressedSpring() {
+    if (!this.visible || !this.reduceCrowdDetail || this.balls.length < 128 || this.state !== 'running') return;
+    // Give the local press its first pose even when the next animation frame is delayed.
+    const now = performance.now();
+    this.lastFrameDraw = this.lastPressDraw = now;
+    this.draw(now);
+  }
   private frame(now: number) {
     const interval = this.resolutionAt ? now - this.resolutionAt : 0;
     this.resolutionAt = now;
@@ -632,7 +649,7 @@ export class LanView {
     } else this.dolphinPreviewLast = 0;
     if (
       this.renderResolution.sample(
-        interval,
+        !this.canControl && this.balls.length >= 128 ? Math.min(interval, 100) : interval,
         !this.recording &&
           (this.state === 'running' || !!previewing) &&
           (typeof document === 'undefined' || !document.hidden),
@@ -648,6 +665,7 @@ export class LanView {
       )
     )
       this.renderDirty = true;
+    if (!this.canControl && this.state === 'running' && this.renderResolution.overloaded) this.reduceCrowdDetail = true;
     if (
       this.state !== 'running' &&
       !previewing &&
@@ -661,6 +679,7 @@ export class LanView {
       now - this.lastFrameDraw < 100
     )
       return;
+    if (now - this.lastPressDraw < 4) return;
     this.lastFrameDraw = now;
     this.renderDirty = false;
     this.draw(now);
@@ -702,7 +721,11 @@ export class LanView {
     const ctx = this.ctx;
     const dt = this.lastDraw ? Math.max(0, Math.min(0.1, (now - this.lastDraw) / 1000)) : 1 / 60;
     this.lastDraw = now;
-    const dpr = this.renderResolution.ratio(devicePixelRatio);
+    const resolution = this.renderResolution.ratio(devicePixelRatio);
+    const dpr =
+      this.reduceCrowdDetail && this.state === 'running' && this.balls.length >= 128
+        ? Math.min(resolution, 0.7)
+        : resolution;
     if (this.canvas.width !== Math.round(w * dpr)) this.canvas.width = Math.round(w * dpr);
     if (this.canvas.height !== Math.round(h * dpr)) this.canvas.height = Math.round(h * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -714,12 +737,6 @@ export class LanView {
       shown = t >= 1 ? after : before;
     if (this.firstSpringStroke !== undefined && elapsed >= this.firstSpringStroke) this.firstSpringStroke = undefined;
     this.displayedElapsed = elapsed;
-    if (this.state === 'running' && before.seq !== this.elasticFrameSeq) {
-      this.elasticFrameSeq = before.seq;
-      if (before.state === 'running')
-        for (const [id, x, y, , rank] of before.balls)
-          if (!rank) this.marbleElasticity.sample(id, x, y, before.elapsed, now);
-    }
     this.playbackMoving = t < 1 || shown.state !== this.state;
     const mix = (a: number, b: number) => a + (b - a) * t;
     let bridgeIds = this.bridgeIds.get(shown);
@@ -767,6 +784,18 @@ export class LanView {
     const { balls } = this;
     const selected = balls.find((b) => b.id === this.focusedBallId);
     const target = selected ?? lastRacing ?? balls.find((ball) => ball.rank === balls.length);
+    const reduceDetail = this.reduceCrowdDetail && this.state === 'running' && activeCount >= 128;
+    if (this.state === 'running' && before.seq !== this.elasticFrameSeq) {
+      this.elasticFrameSeq = before.seq;
+      if (before.state === 'running') {
+        if (reduceDetail && target) {
+          const [id, x, y, , rank] = before.balls[target.id];
+          if (!rank) this.marbleElasticity.sample(id, x, y, before.elapsed, now);
+        } else
+          for (const [id, x, y, , rank] of before.balls)
+            if (!rank) this.marbleElasticity.sample(id, x, y, before.elapsed, now);
+      }
+    }
     this.cameraMoving = false;
     const scale = this.viewScale();
     if (this.springPlacement?.active) {
@@ -791,6 +820,7 @@ export class LanView {
       afterPositions = this.framePositions(after),
       entities = this.entities;
     entities.forEach((entity, i) => {
+      if (scene.fixed[i]) return;
       const a = beforePositions.get(i),
         b = afterPositions.get(i),
         origin = scene.entities[i];
@@ -805,16 +835,30 @@ export class LanView {
     drawMapArt(ctx, scene.stage, scale);
     if (scene.stage.waterZones)
       drawWater(ctx, scene.stage.waterZones, scale, this.reducedMotion?.matches ? 0 : elapsed, view, balls);
+    const plainPins = reduceDetail && !usesGlassRails(scene.stage) && !scene.stage.exitBridge && this.fixedPinPaths();
     drawEntities(
       ctx,
-      scene.stage.exitBridge ? entities.filter((e) => e.shape.collisionLayer !== 2) : entities,
+      plainPins
+        ? plainPins.remaining
+        : scene.stage.exitBridge
+          ? entities.filter((e) => e.shape.collisionLayer !== 2)
+          : entities,
       scale,
       -1,
-      scene.stage.bubbleMine ? 'rail-outline' : true,
+      reduceDetail ? false : scene.stage.bubbleMine ? 'rail-outline' : true,
       view,
       usesGlassRails(scene.stage),
       scene.stage.art?.style === 'reversal-ladder'
     );
+    if (plainPins) {
+      ctx.save();
+      ctx.shadowBlur = 0;
+      for (const [color, path] of plainPins.paths) {
+        ctx.fillStyle = sceneColor(color);
+        ctx.fill(path);
+      }
+      ctx.restore();
+    }
     if (scene.stage.vortex) {
       const wind = scene.stage.vortex;
       ctx.shadowBlur = 0;
@@ -900,7 +944,11 @@ export class LanView {
         );
       }
     } else this.dolphinRenderer.draw(ctx, scene.stage, this.dolphins, elapsed, view);
-    if (!drawGoalArea(ctx, scene.stage, scale)) {
+    if (
+      !drawGoalArea(ctx, scene.stage, scale, view) &&
+      scene.stage.goalY >= view.top - 1 / scale &&
+      scene.stage.goalY <= view.bottom + 0.4 + 16 / scale
+    ) {
       ctx.shadowBlur = 0;
       ctx.strokeStyle = '#65efda';
       ctx.lineWidth = 2 / scale;
@@ -915,10 +963,15 @@ export class LanView {
       ctx.fillText(scene.stage.art?.style === 'switchback-express' ? '200 OK' : 'FINISH', 1, scene.stage.goalY - 0.4);
     }
     this.cache.beginFrame();
-    const showLabels = w > 600 || activeCount < 40;
+    const showLabels = !reduceDetail && (w > 600 || activeCount < 40);
+    const batchCrowd = reduceDetail && !scene.stage.exitBridge;
+    if (batchCrowd) this.drawCrowd(view, target);
     for (const ball of balls) {
       if (ball.rank && ball !== selected) continue;
-      const labelMargin = Math.max(1, (ball.name.length * 17) / scale);
+      const plain = reduceDetail && ball !== target && ball.mantaCaughtAt === undefined;
+      if (batchCrowd && plain) continue;
+      const showLabel = showLabels || (reduceDetail && ball === target);
+      const labelMargin = showLabel ? Math.max(1, (ball.name.length * 17) / scale) : 1;
       if (
         ball.x < view.left - labelMargin ||
         ball.x > view.right + labelMargin ||
@@ -934,6 +987,14 @@ export class LanView {
         ctx.stroke();
       }
       ctx.globalAlpha = bridgeBallOpacity(scene.stage, ball);
+      if (plain) {
+        ctx.beginPath();
+        ctx.arc(ball.x, ball.y, 0.25, 0, Math.PI * 2);
+        ctx.fillStyle = ball.color;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        continue;
+      }
       const squash = launcherDrawing?.round.has(ball.id)
         ? undefined
         : (drawMantaPenalty(
@@ -945,13 +1006,14 @@ export class LanView {
             scale,
             this.reducedMotion?.matches ?? false
           ) ?? this.marbleElasticity.effect(ball.id, now, this.reducedMotion?.matches ?? false));
-      if (!this.cache.drawBall(ctx, ball, scale, dpr, ball.x, ball.y, squash, showLabels)) {
+      if (!this.cache.drawBall(ctx, ball, scale, dpr, ball.x, ball.y, squash, showLabel)) {
         drawMarble(ctx, ball.x, ball.y, 0.25, ball.color, squash);
-        if (showLabels) drawMarbleLabel(ctx, ball.name, ball.color, ball.x, ball.y, scale);
+        if (showLabel) drawMarbleLabel(ctx, ball.name, ball.color, ball.x, ball.y, scale);
       }
       ctx.globalAlpha = 1;
     }
-    if (!showLabels && target) drawMarbleLabel(ctx, target.name, target.color, target.x, target.y, scale);
+    if (!showLabels && !reduceDetail && target)
+      drawMarbleLabel(ctx, target.name, target.color, target.x, target.y, scale);
     if (this.drainCueAt && !this.reducedMotion?.matches)
       drawFunnelEntryCue(ctx, scene.stage, (now - this.drainCueAt) / 1000, scale);
     ctx.restore();
@@ -999,6 +1061,70 @@ export class LanView {
       );
     }
   }
+  private fixedPinPaths() {
+    const scene = this.scene;
+    if (!this.fixedPins && scene && typeof Path2D !== 'undefined') {
+      const remaining = this.entities.slice();
+      const paths = new Map<string, Path2D>();
+      let firstPin = remaining.length;
+      while (firstPin > 0) {
+        const { shape } = remaining[firstPin - 1];
+        if (!shape.hidden && (!scene.fixed[firstPin - 1] || shape.type !== 'circle' || shape.launcher)) break;
+        firstPin--;
+      }
+      // A trailing run can be drawn together without moving pins in front of other devices.
+      for (const { x, y, shape } of remaining.splice(firstPin)) {
+        if (shape.hidden || shape.type !== 'circle') continue;
+        const color = shape.color ?? '#59eada';
+        let path = paths.get(color);
+        if (!path) {
+          path = new Path2D();
+          paths.set(color, path);
+        }
+        path.moveTo(x + shape.radius, y);
+        path.arc(x, y, shape.radius, 0, Math.PI * 2);
+      }
+      this.fixedPins = { remaining, paths };
+    }
+    return this.fixedPins;
+  }
+  private drawCrowd(view: ViewBounds, target?: Ball) {
+    if (!this.crowdColors) {
+      this.crowdColors = new Map();
+      for (const ball of this.balls) {
+        const hue = /^hsl\(([\d.]+) 85% 72%\)$/.exec(ball.color)?.[1];
+        // Nearby hues share a draw call when the full material is too expensive.
+        const color = hue === undefined ? ball.color : `hsl(${(Math.round(Number(hue) / 10) * 10) % 360} 85% 72%)`;
+        const group = this.crowdColors.get(color);
+        if (group) group.push(ball);
+        else this.crowdColors.set(color, [ball]);
+      }
+    }
+    const ctx = this.ctx;
+    for (const [color, group] of this.crowdColors) {
+      ctx.beginPath();
+      let visible = false;
+      for (const ball of group) {
+        if (
+          ball.rank ||
+          ball === target ||
+          ball.mantaCaughtAt !== undefined ||
+          ball.x < view.left - 0.25 ||
+          ball.x > view.right + 0.25 ||
+          ball.y < view.top - 0.25 ||
+          ball.y > view.bottom + 0.25
+        )
+          continue;
+        ctx.moveTo(ball.x + 0.25, ball.y);
+        ctx.arc(ball.x, ball.y, 0.25, 0, Math.PI * 2);
+        visible = true;
+      }
+      if (visible) {
+        ctx.fillStyle = color;
+        ctx.fill();
+      }
+    }
+  }
   private renderMinimap(entities: MapEntityState[], elapsed: number, cam: { x: number; y: number }) {
     const { ctx, scene } = this;
     if (!scene) return;
@@ -1028,8 +1154,8 @@ export class LanView {
         dots = this.minimapDots = new OffscreenCanvas(width, height).getContext('2d')!;
         this.minimapDotsAt = -Infinity;
       }
-      // The overview is small. Refresh its markers at 15Hz while the main view and camera stay live.
-      if (this.lastDraw - this.minimapDotsAt >= 1000 / 15) {
+      const markerInterval = this.reduceCrowdDetail && this.balls.length >= 128 ? 125 : 1000 / 15;
+      if (this.lastDraw - this.minimapDotsAt >= markerInterval) {
         dots.setTransform(1, 0, 0, 1, 0, 0);
         dots.clearRect(0, 0, width, height);
         dots.scale(scale * density, scale * density);

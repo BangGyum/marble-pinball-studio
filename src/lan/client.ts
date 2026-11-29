@@ -121,12 +121,17 @@ function selectBall(id: number | null) {
   if (id !== null) view.follow();
   updateStandings();
 }
+function setText(element: HTMLElement, text: string) {
+  if (element.textContent !== text) element.textContent = text;
+}
 function updateStandings() {
   rankings.update(view, view.focusedBallId);
+  rankingList.classList.toggle('large-roster', !view.canControl && view.balls.length >= 128);
   const selected = view.balls.find((b) => b.id === view.focusedBallId);
-  el('focus-status').textContent = selected
-    ? selected.name + ' 추적 중 · 같은 구슬을 다시 누르거나 Esc로 해제'
-    : '자동 관전 중';
+  setText(
+    el('focus-status'),
+    selected ? selected.name + ' 추적 중 · 같은 구슬을 다시 누르거나 Esc로 해제' : '자동 관전 중'
+  );
 }
 const resultLayout = new ResizeObserver(() => {
   const list = rankingList.getBoundingClientRect();
@@ -179,7 +184,7 @@ function updatePersonalSpring() {
   const mapUse = el<HTMLButtonElement>('map-spring-use');
   mapUse.hidden = view.springControls.selected < 0;
   mapUse.disabled = !online || !view.springControls.canActivateSelected;
-  use.textContent = mapUse.hidden ? '내 스프링 발동 · SPACE' : '내 스프링 발동';
+  setText(use, mapUse.hidden ? '내 스프링 발동 · SPACE' : '내 스프링 발동');
   place.hidden = state !== 'available' || placing;
   place.disabled = !enabled;
   back.hidden = !placing || !view.springPlacement.origin;
@@ -187,7 +192,8 @@ function updatePersonalSpring() {
   use.hidden = state !== 'placed';
   back.disabled = cancel.disabled = !enabled;
   use.disabled = !enabled || frame?.state !== 'running';
-  el('personal-spring-status').textContent =
+  setText(
+    el('personal-spring-status'),
     !online || !frame
       ? '서버 연결 후 배치할 수 있어요.'
       : view.springPending
@@ -206,7 +212,8 @@ function updatePersonalSpring() {
                 : '배치 완료 · 경기가 진행 중일 때 한 번 발동할 수 있어요.'
               : state === 'used'
                 ? '이번 경기 사용 완료 · 다음 경기에서 다시 1개를 받아요.'
-                : '스프링 선택 → 위치 선택 → 방향 선택 · 시작 전이나 경기 중 배치';
+                : '스프링 선택 → 위치 선택 → 방향 선택 · 시작 전이나 경기 중 배치'
+  );
 }
 view.onPlacementChange = updatePersonalSpring;
 function connection(connected: boolean, status: string) {
@@ -237,15 +244,28 @@ let lastStandingsUpdate = -Infinity;
 function updateRaceUI(stateChanged: boolean) {
   if (!scene || !frame) return;
   updateWinners(scene, frame);
-  updateControls();
+  if (stateChanged) updateControls();
+  else updatePersonalSpring();
   const now = performance.now();
-  if (stateChanged || frame.state !== 'running' || frame.balls.length < 64 || now - lastStandingsUpdate >= 500) {
+  const standingsInterval =
+    view.reduceCrowdDetail && frame.balls.length >= 128
+      ? rankingList.matches(':hover, :focus-within')
+        ? 1000
+        : 2000
+      : 500;
+  if (
+    stateChanged ||
+    frame.state !== 'running' ||
+    frame.balls.length < 64 ||
+    now - lastStandingsUpdate >= standingsInterval
+  ) {
     updateStandings();
     lastStandingsUpdate = now;
   }
-  el('count').textContent = scene.balls.length + '개의 구슬';
-  el('map-caption').textContent = scene.stage.title;
-  el('status').textContent =
+  setText(el('count'), scene.balls.length + '개의 구슬');
+  setText(el('map-caption'), scene.stage.title);
+  setText(
+    el('status'),
     frame.state === 'ready'
       ? scene.balls.length
         ? '시작할 준비가 됐어요'
@@ -256,8 +276,9 @@ function updateRaceUI(stateChanged: boolean) {
           ? frame.stalled
             ? STALLED_MESSAGE
             : '모든 구슬이 도착했어요'
-          : (view.recording ? '● 녹화 중 · ' : '') + '경주 중 · ' + Math.floor(frame.elapsed) + '초';
-  el('connection').textContent = online ? '실시간 · ' + frame.connected + '개 화면 연결' : '재접속 중';
+          : (view.recording ? '● 녹화 중 · ' : '') + '경주 중 · ' + Math.floor(frame.elapsed) + '초'
+  );
+  setText(el('connection'), online ? '실시간 · ' + frame.connected + '개 화면 연결' : '재접속 중');
   el<HTMLSelectElement>('speed').value = String(frame.speed ?? 1);
 }
 const pending = new Map<
@@ -285,9 +306,11 @@ async function personalCommand(input: Extract<InputCommand, { type: 'place-sprin
   if (view.springPending) return;
   const pending = { state: input.type === 'place-spring' ? ('placed' as const) : ('used' as const) };
   view.springPending = pending;
+  const result = command(input);
+  if (input.type === 'use-spring') view.drawPressedSpring();
   updatePersonalSpring();
   try {
-    await command(input);
+    await result;
   } catch (error) {
     if (view.springPending === pending) {
       view.springPending = undefined;

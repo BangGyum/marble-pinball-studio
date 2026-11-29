@@ -86,7 +86,7 @@ export class RenderCache {
     }
     if (!cached || needsBody) {
       const radius = resolution * 0.25,
-        edge = Math.ceil(radius + 14);
+        edge = Math.ceil(radius + 1);
       const canvas = new OffscreenCanvas(Math.ceil(edge * 2 * dpr), Math.ceil(edge * 2 * dpr));
       const spriteCtx = canvas.getContext('2d')!;
       spriteCtx.setTransform(dpr, 0, 0, dpr, edge * dpr, edge * dpr);

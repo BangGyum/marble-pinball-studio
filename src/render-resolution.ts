@@ -5,12 +5,14 @@ export class RenderResolution {
   private stable = 0;
   private idleInterval = 0;
   private calibrating = false;
+  overloaded = false;
 
   ratio(deviceRatio: number) {
     return Math.min(deviceRatio, this.cap);
   }
 
   sample(milliseconds: number, active: boolean, deviceRatio: number, settled = false) {
+    this.overloaded = false;
     if ((!active && !settled) || milliseconds <= 0 || milliseconds > 100) {
       this.elapsed = this.frames = this.stable = 0;
       return false;
@@ -23,6 +25,7 @@ export class RenderResolution {
     if (this.elapsed < 1000) return false;
     const interval = this.elapsed / this.frames,
       previous = this.cap;
+    this.overloaded = active && interval > Math.max(19, this.idleInterval * 1.15);
     if (calibrating) {
       // Compare game load with this browser's idle cadence, not an assumed 60Hz signal.
       this.idleInterval = interval;
