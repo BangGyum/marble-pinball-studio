@@ -28,7 +28,51 @@ function circle(ctx: Ctx, x: number, y: number, r: number) {
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
 }
-export function drawRoundhouseArt(ctx: Ctx, stage: StageDef) {
+const sleeperColors = ['#62513a', '#4c4030'];
+const sleeperPaths = new WeakMap<StageDef, { inner: number; outer: number; paths: Path2D[] }[]>();
+
+function drawSleepers(ctx: Ctx, stage: StageDef, index: number, x: number, y: number, inner: number, outer: number) {
+  const left = inner - 0.55,
+    right = outer + 0.55;
+  if (typeof Path2D === 'undefined') {
+    for (let i = 0; i < 100; i++) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate((i * Math.PI * 2) / 100);
+      ctx.fillStyle = sceneColor(sleeperColors[i % 2]);
+      ctx.fillRect(left, -0.12, right - left, 0.24);
+      ctx.restore();
+    }
+    return;
+  }
+  let byYard = sleeperPaths.get(stage);
+  if (!byYard) {
+    byYard = [];
+    sleeperPaths.set(stage, byYard);
+  }
+  let cached = byYard[index];
+  if (!cached || cached.inner !== inner || cached.outer !== outer) {
+    const paths = sleeperColors.map(() => new Path2D());
+    for (let i = 0; i < 100; i++) {
+      const angle = (i * Math.PI * 2) / 100,
+        a = Math.cos(angle),
+        b = Math.sin(angle),
+        path = paths[i % 2];
+      path.moveTo(x + a * left + b * 0.12, y + b * left - a * 0.12);
+      path.lineTo(x + a * right + b * 0.12, y + b * right - a * 0.12);
+      path.lineTo(x + a * right - b * 0.12, y + b * right + a * 0.12);
+      path.lineTo(x + a * left - b * 0.12, y + b * left + a * 0.12);
+      path.closePath();
+    }
+    cached = byYard[index] = { inner, outer, paths };
+  }
+  cached.paths.forEach((path, color) => {
+    ctx.fillStyle = sceneColor(sleeperColors[color]);
+    ctx.fill(path);
+  });
+}
+
+export function drawRoundhouseArt(ctx: Ctx, stage: StageDef, view?: ViewBounds) {
   ctx.save();
   ctx.fillStyle = sceneColor('#172724');
   ctx.fillRect(20, -3, 8, 15);
@@ -37,6 +81,12 @@ export function drawRoundhouseArt(ctx: Ctx, stage: StageDef) {
   for (const [index, yard] of yards.entries()) {
     const { x, y, color } = yard;
     const [inner, outer] = railRadii(stage, y);
+    const radius = Math.max(20, outer + 0.6);
+    if (
+      view &&
+      (x + radius < view.left || x - radius > view.right || y + radius < view.top || y - radius > view.bottom)
+    )
+      continue;
     const surface = ctx.createRadialGradient(x, y, 10, x, y, 19);
     surface.addColorStop(0, sceneColor('#28322c'));
     surface.addColorStop(0.5, sceneColor('#142520'));
@@ -44,15 +94,7 @@ export function drawRoundhouseArt(ctx: Ctx, stage: StageDef) {
     circle(ctx, x, y, 18.6);
     ctx.fillStyle = surface;
     ctx.fill();
-    for (let i = 0; i < 100; i++) {
-      const a = (i * Math.PI * 2) / 100;
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(a);
-      ctx.fillStyle = sceneColor(i % 2 ? '#4c4030' : '#62513a');
-      ctx.fillRect(inner - 0.55, -0.12, outer - inner + 1.1, 0.24);
-      ctx.restore();
-    }
+    drawSleepers(ctx, stage, index, x, y, inner, outer);
     for (const r of [inner, outer]) {
       circle(ctx, x, y, r);
       ctx.strokeStyle = sceneColor('#0a0c0b');

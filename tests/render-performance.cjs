@@ -103,7 +103,7 @@ const { drawPlacedSprings } = require('../src/lan/spring-placement.ts');
 
 {
   const layout = ['own', 'peer'].map((id, i) => ({ id, ownerName: id, x: 5 + i * 5, y: 8, direction: -Math.PI / 2 }));
-  const positions = (springs, elapsed, pressed) => {
+  const positions = (springs, elapsed, pressed, confirmed = false) => {
     calls.length = 0;
     drawPlacedSprings(
       ctx,
@@ -115,7 +115,8 @@ const { drawPlacedSprings } = require('../src/lan/spring-placement.ts');
       { left: 0, right: 20, top: 0, bottom: 20 },
       1,
       undefined,
-      pressed
+      pressed,
+      confirmed
     );
     return calls.filter(([method]) => method === 'translate').map(([, , y]) => y);
   };
@@ -126,6 +127,11 @@ const { drawPlacedSprings } = require('../src/lan/spring-placement.ts');
   assert.deepEqual(positions(layout, 1, false), rest, 'a rejected press returns to rest');
   const confirmed = [{ ...layout[0], activatedAt: 1 }, layout[1]];
   assert.deepEqual(positions(confirmed, 1, true), press, 'acknowledgement does not rewind the initial movement');
+  assert.deepEqual(
+    positions(confirmed, 0.95, false, true),
+    press,
+    'a confirmed peer stroke shows the initial pose before the first physical snapshot'
+  );
   assert.ok(positions(confirmed, 1 + 1 / 60, false)[0] < press[0], 'the authoritative first step takes over');
   console.log('PASS local spring press, rollback, and handoff to authoritative motion');
 }
@@ -175,6 +181,14 @@ const { drawPlacedSprings } = require('../src/lan/spring-placement.ts');
     assert.equal(cache.drawBall(ctx, { ...marble }, 6, 1), false, 'new marbles still respect the frame budget');
     marble.color = '#f00';
     assert.equal(cache.drawBall(ctx, marble, 6, 1), false, 'a different color cannot reuse the old appearance');
+
+    const launch = new RenderCache();
+    launch.beginFrame(67);
+    assert.equal(launch.drawBall(ctx, marble, 36, 1), true);
+    const preparedCount = bitmaps.length;
+    launch.beginFrame();
+    assert.equal(launch.drawBall(ctx, marble, 67, 1), true);
+    assert.equal(bitmaps.length, preparedCount, 'the wider starting grid prepares both sprites for race zoom');
   } finally {
     global.performance = originalPerformance;
   }
@@ -598,6 +612,30 @@ assert.equal(
   8,
   'roundhouse lettering remains sharp at the current zoom'
 );
+{
+  const OriginalPath = global.Path2D;
+  global.Path2D = class {
+    moveTo() {}
+    lineTo() {}
+    closePath() {}
+  };
+  try {
+    const paths = (bounds) => {
+      calls.length = 0;
+      drawRoundhouseArt(ctx, roundhouse, bounds);
+      return calls.flatMap(([op, path]) => (op === 'fill' && path instanceof global.Path2D ? [path] : []));
+    };
+    const everything = paths();
+    assert.equal(everything.length, 4, 'the two colors of each yard share two vector fills');
+    assert.deepEqual(paths(), everything, 'warm frames reuse the vector geometry');
+    assert.deepEqual(paths({ left: 0, right: 48, top: 8, bottom: 28 }), everything.slice(0, 2));
+    assert.deepEqual(paths({ left: 0, right: 48, top: -22, bottom: 7 }), [], 'offscreen yards are skipped');
+    assert.ok(calls.some(([op, text]) => op === 'fillText' && text === '회전 차고지'));
+  } finally {
+    if (OriginalPath) global.Path2D = OriginalPath;
+    else delete global.Path2D;
+  }
+}
 const entity = { x: 100, y: 100, angle: 0, life: -1, shape: { type: 'circle', radius: 1, color: '#fff' } };
 const view = { left: 0, top: 0, right: 10, bottom: 10 },
   artStage = { art: { style: 'crossway' } };
@@ -809,6 +847,23 @@ assert.equal(item.x, 10, 'omitted translations return reusable entities to their
 assert.equal(scene.entities[0].x, 10, 'render interpolation never mutates the network scene');
 console.log('PASS LAN entity reuse, per-frame lookup caching and translation reset');
 
+{
+  const view = new LanView(canvas);
+  view.setScene(scene);
+  view.cache.beginFrame();
+  assert.equal(view.cache.drawBall(ctx, view.balls[0], 40, 1), true);
+  const prepared = bitmaps.length;
+  view.setScene({ ...scene, raceId: 'other-map', stage: { ...scene.stage, title: 'Other map' } });
+  view.cache.beginFrame();
+  assert.equal(view.cache.drawBall(ctx, view.balls[0], 40, 1), true);
+  assert.equal(bitmaps.length, prepared, 'changing maps reuses both unchanged marble bitmaps');
+  view.setScene({ ...scene, raceId: 'renamed', balls: [{ ...scene.balls[0], name: 'B' }] });
+  view.cache.beginFrame();
+  assert.equal(view.cache.drawBall(ctx, view.balls[0], 40, 1), true);
+  assert.equal(bitmaps.length, prepared + 1, 'a renamed marble only rebuilds its label');
+  console.log('PASS LAN marble sprites survive map changes and refresh changed names');
+}
+
 const crowd = new LanView(canvas);
 const crowdBalls = Array.from({ length: 300 }, (_, id) => ({
   id,
@@ -855,6 +910,7 @@ assert.equal(
 assert.equal(crowd.crowdColors.size, 36, 'the 300 marble colors share a bounded set of draw calls');
 const drawTimes = [];
 const drawCrowdFrame = crowd.draw;
+crowd.reduceCrowdDetail = false;
 crowd.draw = (now) => drawTimes.push(now);
 crowd.drawPressedSpring();
 assert.equal(drawTimes.length, 1, 'a crowded spectator paints the local press inside the input task');
@@ -1208,11 +1264,17 @@ console.log(
         draw(clock);
       };
       const before = bitmaps.length;
+      calls.length = 0;
       renderer[method]();
       assert.ok(
         bitmaps.length - before <= 9,
         type.name + ': the first paint must not allocate all 200 marble/label bitmaps at once'
       );
+      if (type === LanView)
+        assert.ok(
+          calls.filter(([method]) => method === 'strokeText').length <= bitmaps.length - before + 1,
+          'a cold crowded view does not draw a vector label for every unprepared marble'
+        );
       assert.equal(cache.warming, true);
       for (let i = 0; i < 100 && cache.warming; i++) {
         clock += 1000 / 60;

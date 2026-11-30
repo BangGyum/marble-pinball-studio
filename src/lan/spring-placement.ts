@@ -102,11 +102,16 @@ export function drawPlacedSprings(
   view: ViewBounds,
   dpr = 1,
   deck?: { stage: StageDef; layer: 1 | 2 },
-  showOwnPress = false
+  showOwnPress = false,
+  showConfirmedPress = false
 ) {
   let painting = false;
   for (const spring of springs) {
-    const pressed = showOwnPress && spring.id === ownId && !finished;
+    const age = spring.activatedAt === undefined ? 0 : elapsed - spring.activatedAt;
+    const pressed =
+      !finished &&
+      ((showOwnPress && spring.id === ownId) ||
+        (showConfirmedPress && spring.activatedAt !== undefined && age < 1 / 60));
     if (
       (!pressed && elapsed < (spring.placedAt ?? 0)) ||
       springHasExpired(spring, elapsed) ||
@@ -128,8 +133,7 @@ export function drawPlacedSprings(
       ctx.strokeStyle = sceneColor('#111821');
       painting = true;
     }
-    // Show a small initial movement on input. The room owns the full stroke and marble impacts.
-    const age = spring.activatedAt === undefined ? 0 : elapsed - spring.activatedAt;
+    // Give input and newly confirmed strokes an initial pose while physical samples catch up.
     const active = pressed || (spring.activatedAt !== undefined && age >= 0),
       offset = springShape.spring!.distance * personalSpringExtension(Math.max(pressed ? 1 / 240 : 0, age)),
       sin = Math.sin(spring.direction),

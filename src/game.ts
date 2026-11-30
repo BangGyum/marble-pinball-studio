@@ -467,7 +467,7 @@ export class Game extends Race {
     ctx.save();
     ctx.translate(w * 0.56 - cam.x * scale, h * 0.43 - cam.y * scale);
     ctx.scale(scale, scale);
-    drawMapArt(ctx, this.stage, scale);
+    drawMapArt(ctx, this.stage, scale, true, view);
     if (this.stage.waterZones)
       drawWater(ctx, this.stage.waterZones, scale, this.reducedMotion?.matches ? 0 : this.elapsed, view, this.balls);
     drawEntities(

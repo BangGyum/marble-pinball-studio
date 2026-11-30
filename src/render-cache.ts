@@ -48,11 +48,21 @@ export class RenderCache {
     fixed: Set<MapEntityState['shape']>;
   };
   private deadline = Infinity;
+  private warmScale = 0;
   warming = false;
 
-  beginFrame() {
+  beginFrame(warmScale = 0) {
     this.deadline = performance.now() + 2;
+    this.warmScale = warmScale;
     this.warming = false;
+  }
+
+  reuseMarbleSprites(previous: Ball, next: Ball) {
+    if (previous.color !== next.color) return;
+    const body = this.balls.get(previous);
+    if (body) this.balls.set(next, body);
+    const label = this.labels.get(previous);
+    if (label && previous.name === next.name) this.labels.set(next, label);
   }
 
   drawBall(
@@ -68,11 +78,12 @@ export class RenderCache {
     // Older browsers can keep using the vector renderer.
     if (typeof OffscreenCanvas === 'undefined') return false;
     // Rasterize in small resolution buckets; continuous zoom reuses these bitmaps.
-    const resolution = Math.ceil(scale / 8) * 8;
+    const bitmapScale = Math.max(scale, this.warmScale);
+    const resolution = Math.ceil(bitmapScale / 8) * 8;
     const key = `${getMarbleDesign()}/${getSceneTheme()}/${ball.color}`;
     let cached = this.balls.get(ball);
     const font = marbleLabelFont(scale),
-      rasterFont = Math.ceil(font);
+      rasterFont = Math.ceil(marbleLabelFont(bitmapScale));
     const labelKey = `${getSceneTheme()}/${ball.color}/${ball.name}`;
     let label = this.labels.get(ball);
     // A sharper bitmap remains valid when the camera zooms out or canvas density falls.

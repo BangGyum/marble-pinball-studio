@@ -532,7 +532,6 @@ export class LanView {
       this.stopRecording();
       this.winnerAt = 0;
       this.manual = null;
-      this.cache = new RenderCache();
       const count = scene.balls.length,
         rows = Math.ceil(count / 10),
         offset = (scene.stage.spawnX ?? 12.85) - 12.85;
@@ -541,7 +540,12 @@ export class LanView {
         y: 5 - (rows - 1) * 0.31,
       };
       this.readyCamera = { ...this.camera };
-      this.balls = scene.balls.map((b) => ({ ...b, x: 0, y: 0, angle: 0, stuck: 0 }));
+      this.balls = scene.balls.map((b) => {
+        const ball = { ...b, x: 0, y: 0, angle: 0, stuck: 0 };
+        const previous = this.balls[b.id];
+        if (previous) this.cache.reuseMarbleSprites(previous, ball);
+        return ball;
+      });
     }
     if (keepPlayback) this.springControls.rebindSelection(scene.entities);
     else this.springControls.reset();
@@ -606,8 +610,11 @@ export class LanView {
     this.state = frame.state;
     this.playback.push(frame);
   }
+  private raceScale() {
+    return Math.min(this.width / 20, this.height / 13, 70) * this.zoom;
+  }
   private viewScale() {
-    if (this.springPlacement?.active) return Math.min(this.width / 20, this.height / 13, 70) * this.zoom;
+    if (this.springPlacement?.active) return this.raceScale();
     if (this.state === 'ready' && this.dolphinOverview && this.scene)
       return (
         Math.min(
@@ -616,15 +623,16 @@ export class LanView {
           Math.max(1, this.height - 45) / (this.scene.stage.goalY + 4)
         ) * this.zoom
       );
-    return (
-      (this.state === 'ready'
-        ? Math.min(this.width / 13, this.height / Math.max(10, Math.ceil(this.balls.length / 10) * 0.7 + 4), 100)
-        : Math.min(this.width / 20, this.height / 13, 70)) * this.zoom
-    );
+    if (this.state === 'ready')
+      return (
+        Math.min(this.width / 13, this.height / Math.max(10, Math.ceil(this.balls.length / 10) * 0.7 + 4), 100) *
+        this.zoom
+      );
+    return this.raceScale();
   }
   drawPressedSpring() {
-    if (!this.visible || !this.reduceCrowdDetail || this.balls.length < 128 || this.state !== 'running') return;
-    // Give the local press its first pose even when the next animation frame is delayed.
+    if (!this.visible || this.canControl || this.balls.length < 128 || this.state !== 'running') return;
+    // The first local pose should not depend on whether the spectator needed to reduce detail.
     const now = performance.now();
     this.lastFrameDraw = this.lastPressDraw = now;
     this.draw(now);
@@ -835,7 +843,7 @@ export class LanView {
     ctx.save();
     ctx.translate(w * 0.56 - cam.x * scale, h * 0.43 - cam.y * scale);
     ctx.scale(scale, scale);
-    drawMapArt(ctx, scene.stage, scale);
+    drawMapArt(ctx, scene.stage, scale, true, view);
     if (scene.stage.waterZones)
       drawWater(ctx, scene.stage.waterZones, scale, this.reducedMotion?.matches ? 0 : elapsed, view, balls);
     const plainPins = reduceDetail && !usesGlassRails(scene.stage) && !scene.stage.exitBridge && this.fixedPinPaths();
@@ -881,6 +889,7 @@ export class LanView {
       this.state === 'running' &&
       (this.springPending?.state === 'used' ||
         (this.firstSpringStroke !== undefined && this.personalSpring?.state === 'used'));
+    const showConfirmedPress = this.state === 'running' && this.firstSpringStroke !== undefined;
     if (scene.stage.exitBridge) {
       drawPlacedSprings(
         ctx,
@@ -895,7 +904,8 @@ export class LanView {
           stage: scene.stage,
           layer: 1,
         },
-        showOwnPress
+        showOwnPress,
+        showConfirmedPress
       );
       this.springPlacement?.draw(ctx, scale, this.placedSprings, this.springElapsed, 1);
     }
@@ -921,7 +931,8 @@ export class LanView {
       view,
       dpr,
       scene.stage.exitBridge ? { stage: scene.stage, layer: 2 } : undefined,
-      showOwnPress
+      showOwnPress,
+      showConfirmedPress
     );
     this.springPlacement?.draw(
       ctx,
@@ -965,7 +976,12 @@ export class LanView {
       ctx.fillStyle = '#65efda';
       ctx.fillText(scene.stage.art?.style === 'switchback-express' ? '200 OK' : 'FINISH', 1, scene.stage.goalY - 0.4);
     }
-    this.cache.beginFrame();
+    const warmCrowd =
+      !this.canControl &&
+      this.balls.length >= CROWDED_RACE_SIZE &&
+      (this.state === 'ready' || activeCount >= CROWDED_RACE_SIZE);
+    // Ready zoom is wider than race zoom for a full starting grid. Warm the sharper sprites while players wait.
+    this.cache.beginFrame(warmCrowd && this.state === 'ready' ? this.raceScale() : 0);
     const showLabels = !reduceDetail && (w > 600 || activeCount < 40);
     const batchCrowd = reduceDetail && !scene.stage.exitBridge;
     if (batchCrowd) this.drawCrowd(view, target);
@@ -990,28 +1006,29 @@ export class LanView {
         ctx.stroke();
       }
       ctx.globalAlpha = bridgeBallOpacity(scene.stage, ball);
-      if (plain) {
-        ctx.beginPath();
-        ctx.arc(ball.x, ball.y, 0.25, 0, Math.PI * 2);
-        ctx.fillStyle = ball.color;
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        continue;
-      }
-      const squash = launcherDrawing?.round.has(ball.id)
-        ? undefined
-        : (drawMantaPenalty(
-            ctx,
-            ball.x,
-            ball.y,
-            ball.mantaCaughtAt,
-            elapsed,
-            scale,
-            this.reducedMotion?.matches ?? false
-          ) ?? this.marbleElasticity.effect(ball.id, now, this.reducedMotion?.matches ?? false));
-      if (!this.cache.drawBall(ctx, ball, scale, dpr, ball.x, ball.y, squash, showLabel)) {
-        drawMarble(ctx, ball.x, ball.y, 0.25, ball.color, squash);
-        if (showLabel) drawMarbleLabel(ctx, ball.name, ball.color, ball.x, ball.y, scale);
+      const squash =
+        plain || launcherDrawing?.round.has(ball.id)
+          ? undefined
+          : (drawMantaPenalty(
+              ctx,
+              ball.x,
+              ball.y,
+              ball.mantaCaughtAt,
+              elapsed,
+              scale,
+              this.reducedMotion?.matches ?? false
+            ) ?? this.marbleElasticity.effect(ball.id, now, this.reducedMotion?.matches ?? false));
+      if (plain || !this.cache.drawBall(ctx, ball, scale, dpr, ball.x, ball.y, squash, showLabel)) {
+        // After the bitmap budget runs out, keep the pack moving without hundreds of gradients and text strokes.
+        if (plain || (warmCrowd && this.cache.warming && ball !== target && ball.mantaCaughtAt === undefined)) {
+          ctx.beginPath();
+          ctx.arc(ball.x, ball.y, 0.25, 0, Math.PI * 2);
+          ctx.fillStyle = ball.color;
+          ctx.fill();
+        } else {
+          drawMarble(ctx, ball.x, ball.y, 0.25, ball.color, squash);
+          if (showLabel) drawMarbleLabel(ctx, ball.name, ball.color, ball.x, ball.y, scale);
+        }
       }
       ctx.globalAlpha = 1;
     }

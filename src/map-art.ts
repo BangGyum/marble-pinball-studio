@@ -108,7 +108,8 @@ export function drawMapArt(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   stage: StageDef,
   scale: number,
-  cacheBackground = true
+  cacheBackground = true,
+  view?: ViewBounds
 ) {
   if (stage.bubbleMine) drawMineRail(ctx, stage.bubbleMine);
   if (!stage.art) return;
@@ -153,7 +154,7 @@ export function drawMapArt(
     return;
   }
   if (stage.art.style === 'roundhouse') {
-    drawRoundhouseArt(ctx, stage);
+    drawRoundhouseArt(ctx, stage, view);
     return;
   }
   if (stage.art.style === 'seesaw-valley') {

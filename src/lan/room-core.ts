@@ -169,16 +169,19 @@ export async function createRaceRoom(
       }
     }
   }
-  function broadcast() {
-    if (springBroadcast) {
-      springBroadcast();
-      springBroadcast = undefined;
-    }
+  function broadcastSpringLayout() {
     if (springLayoutDirty) {
       const layout = JSON.stringify(springLayout());
       for (const ws of clients.keys()) send(ws, layout);
       springLayoutDirty = false;
     }
+  }
+  function broadcast() {
+    if (springBroadcast) {
+      springBroadcast();
+      springBroadcast = undefined;
+    }
+    broadcastSpringLayout();
     const entities = mapEntities();
     const snapshot = frame(entities),
       hasSprings = entities.some((e) => e.shape.type === 'box' && e.shape.spring);
@@ -386,9 +389,12 @@ export async function createRaceRoom(
     session.results.set(msg.requestId, result);
     if (session.results.size > 64) session.results.delete(session.results.keys().next().value!);
     send(peer, result);
-    if (msg.type === 'spring' || msg.type === 'place-spring' || msg.type === 'use-spring')
+    if (msg.type === 'use-spring') {
+      // Publish the confirmed stroke now. Advance schedules the matching physical pose.
+      if (result.ok) broadcastSpringLayout();
+    } else if (msg.type === 'spring' || msg.type === 'place-spring') {
       springBroadcast ??= defer(broadcast);
-    else broadcast();
+    } else broadcast();
   }
   const timer = setInterval(() => {
     const tickStarted = performance.now(),
