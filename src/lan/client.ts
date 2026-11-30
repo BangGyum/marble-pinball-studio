@@ -126,7 +126,7 @@ function setText(element: HTMLElement, text: string) {
 }
 function updateStandings() {
   rankings.update(view, view.focusedBallId);
-  rankingList.classList.toggle('large-roster', !view.canControl && view.balls.length >= 128);
+  rankingList.classList.toggle('large-roster', view.balls.length >= 128);
   const selected = view.balls.find((b) => b.id === view.focusedBallId);
   setText(
     el('focus-status'),
@@ -241,7 +241,7 @@ function updateWinners(scene: Scene, frame: Frame) {
   while (winnerList.children.length > winners.length) winnerList.lastElementChild!.remove();
 }
 let lastStandingsUpdate = -Infinity;
-function updateRaceUI(stateChanged: boolean) {
+function updateRaceUI(stateChanged: boolean, startingCrowd = false) {
   if (!scene || !frame) return;
   updateWinners(scene, frame);
   if (stateChanged) updateControls();
@@ -253,7 +253,9 @@ function updateRaceUI(stateChanged: boolean) {
         ? 1000
         : 2000
       : 500;
-  if (
+  // Keep the ready list through launch, then refresh at the usual running cadence.
+  if (startingCrowd) lastStandingsUpdate = now;
+  else if (
     stateChanged ||
     frame.state !== 'running' ||
     frame.balls.length < 64 ||
@@ -550,6 +552,7 @@ async function connect() {
         )
           return;
         const stateChanged = frame?.state !== incoming.state;
+        const startingCrowd = frame?.state === 'ready' && incoming.state === 'running' && incoming.balls.length >= 128;
         const springState = incoming.personalSpring?.state;
         const springChanged = frame?.personalSpring?.state !== springState;
         if (springState === view.springPending?.state || springState === 'used' || incoming.state === 'finished')
@@ -561,7 +564,7 @@ async function connect() {
           if (incoming.state !== 'running') view.onBoost(false);
         }
         if (performance.now() - uiUpdate > 200 || stateChanged) {
-          updateRaceUI(stateChanged);
+          updateRaceUI(stateChanged, startingCrowd);
           uiUpdate = performance.now();
         } else if (springChanged) updatePersonalSpring();
       } else if (incoming.type === 'identity') {

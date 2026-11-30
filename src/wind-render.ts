@@ -1,9 +1,25 @@
 import { sceneColor, sceneGlow } from './scene-theme';
 import type { WindZone } from './data/maps';
+import type { ViewBounds } from './art-visibility';
 import { windPower, windTravel } from './wind-power';
 
-export function drawWind(ctx: CanvasRenderingContext2D, winds: WindZone[], time: number, scale: number) {
+export function drawWind(
+  ctx: CanvasRenderingContext2D,
+  winds: WindZone[],
+  time: number,
+  scale: number,
+  view?: ViewBounds,
+  glow = true
+) {
   for (const wind of winds) {
+    if (view) {
+      const fan = wind.type === 'directional' ? wind.fan : undefined;
+      const x = fan?.x ?? wind.x,
+        y = fan?.y ?? wind.y;
+      // Directional streaks extend up to 9 world units from their source. Include the blades and glow.
+      const r = (wind.type === 'vortex' ? wind.radius + 1 : Math.max(12, (fan?.radius ?? 0) + 1)) + 18 / scale;
+      if (x + r < view.left || x - r > view.right || y + r < view.top || y - r > view.bottom) continue;
+    }
     const power = windPower(wind, time);
     const travelTime = windTravel(wind, time);
     ctx.save();
@@ -52,7 +68,7 @@ export function drawWind(ctx: CanvasRenderingContext2D, winds: WindZone[], time:
         ctx.strokeStyle = sceneColor('#c7a4ff');
         ctx.fillStyle = sceneColor('#392064');
         ctx.shadowColor = sceneColor('#af78ff');
-        ctx.shadowBlur = sceneGlow(scale > 8 ? 9 : 0);
+        ctx.shadowBlur = sceneGlow(glow && scale > 8 ? 9 : 0);
         if (fan.front) {
           ctx.beginPath();
           ctx.arc(0, 0, fan.radius, 0, Math.PI * 2);

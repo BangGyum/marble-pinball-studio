@@ -81,9 +81,11 @@ export async function createRaceRoom(
       (spring) =>
         spring.activatedAt === undefined || (race.state !== 'finished' && !springHasExpired(spring, race.elapsed))
     );
+  let layoutSequence = 0;
   const springLayout = (): SpringLayout => ({
     type: 'spring-layout',
     raceId,
+    seq: ++layoutSequence,
     springs: currentSprings(),
   });
   let springLayoutDirty = false;
@@ -186,7 +188,8 @@ export async function createRaceRoom(
     const snapshot = frame(entities),
       hasSprings = entities.some((e) => e.shape.type === 'box' && e.shape.spring);
     guidesSentAt = race.elapsed;
-    // Most viewers have identical controls. Encode the large position array once per distinct view.
+    // Only the last fields are private. Serialize all marble positions once, even with ten different springs.
+    let common: string | undefined;
     const frames = new Map<string, string>();
     for (const [ws, client] of clients) {
       if (ws.bufferedAmount >= 256 * 1024) continue;
@@ -197,7 +200,8 @@ export async function createRaceRoom(
       const key = JSON.stringify(controls);
       let data = frames.get(key);
       if (data === undefined) {
-        data = JSON.stringify({ ...snapshot, ...controls });
+        common ??= JSON.stringify(snapshot).slice(0, -1);
+        data = common + ',' + key.slice(1);
         frames.set(key, data);
       }
       send(ws, data);
@@ -406,12 +410,17 @@ export async function createRaceRoom(
       return;
     }
     const rate = playbackRate();
+    // A browser host receives WebRTC input on the physics thread. At 1x the 8ms timer
+    // has spare turns to catch up without running several 60Hz steps ahead of an incoming press.
+    const shareTurn =
+      typeof document !== 'undefined' && !document.hidden && rate === 1 && clients.size > 1 && personalSprings.size > 0;
+    const stepLimit = shareTurn && accumulator < 3 / 60 ? 1 : Math.max(6, Math.ceil(rate * 2));
     accumulator += delta * rate;
     let steps = 0;
     while (
       accumulator >= 1 / 60 &&
       race.state === 'running' &&
-      steps < Math.max(6, Math.ceil(rate * 2)) &&
+      steps < stepLimit &&
       performance.now() - tickStarted < 12
     ) {
       advance();
@@ -419,7 +428,8 @@ export async function createRaceRoom(
       steps++;
     }
     // Keep collision steps fixed; shed overdue wall time instead of starving connections.
-    if (accumulator >= 1 / 60) accumulator %= 1 / 60;
+    if (shareTurn) accumulator = Math.min(accumulator, 0.1);
+    else if (accumulator >= 1 / 60) accumulator %= 1 / 60;
   }, 8);
   // Shorten the interval only in live races with interactive springs.
   function sendSnapshot() {

@@ -62,6 +62,106 @@ const { visibleArt } = require('../src/art-visibility.ts');
 const { Game } = require('../src/game.ts');
 const { LanView } = require('../src/lan/view.ts');
 const { drawPlacedSprings } = require('../src/lan/spring-placement.ts');
+const { drawWind } = require('../src/wind-render.ts');
+
+{
+  const { neonJackpot: stage } = require('../src/data/neon-jackpot.ts');
+  const view = new LanView(canvas);
+  const entities = stage.entities.map((e) => ({ ...e.position, angle: 0, shape: e.shape }));
+  const fixed = stage.entities.map((e) => e.type === 'static');
+  const scene = { raceId: 'jackpot-field', stage, settings: {}, balls: [], entities, fixed };
+  view.setScene(scene);
+  const bounds = { left: 14, right: 34, top: 23, bottom: 48 };
+  const devices = view.drawJackpotField(scene, bounds, 36, 1);
+  const firstMoving = fixed.indexOf(false);
+  assert.ok(firstMoving > 0);
+  assert.equal(devices[0], view.entities[firstMoving], 'moving blades use the current live transform');
+  calls.length = 0;
+  assert.equal(view.drawJackpotField(scene, { ...bounds, top: 24, bottom: 49 }, 36, 1), devices);
+  assert.deepEqual(
+    calls.map(([name]) => name),
+    ['drawImage'],
+    'small camera movements reuse the static rails'
+  );
+  assert.notEqual(view.drawJackpotField(scene, bounds, 40, 1), devices, 'zoom refreshes the artwork');
+  const previous = view.jackpotField;
+  setSceneTheme('beige');
+  view.drawJackpotField(scene, bounds, 40, 1);
+  assert.notEqual(view.jackpotField, previous, 'the field uses the new theme');
+  setSceneTheme('dark');
+  assert.equal(view.drawJackpotField(scene, bounds, 40, 4), undefined, 'large viewports use live drawing');
+  console.log('PASS crowded jackpot caches static rails and keeps moving blades, zoom and theme live');
+}
+
+{
+  const wind = {
+    type: 'directional',
+    x: 80,
+    y: 60,
+    width: 16,
+    height: 10,
+    velocityX: 10,
+    velocityY: 0,
+    fan: { x: 20, y: 8, radius: 1.35, front: true },
+  };
+  const strokes = (view) => {
+    calls.length = 0;
+    drawWind(ctx, [wind], 0, 40, view, false);
+    return calls.slice();
+  };
+  const all = strokes();
+  assert.ok(all.some(([method]) => method === 'stroke'));
+  assert.deepEqual(
+    strokes({ left: 27, right: 30, top: 4, bottom: 12 }),
+    all,
+    'keep streaks reaching into the viewport from an offset fan'
+  );
+  assert.equal(
+    strokes({ left: 70, right: 90, top: 50, bottom: 70 }).length,
+    0,
+    'skip a distant fan even when its physics zone is visible'
+  );
+  console.log('PASS LAN wind artwork uses its visible source and keeps the blades and streaks');
+}
+
+{
+  const layer = context();
+  layer.canvas = { width: 0, height: 0, getContext: () => layer };
+  const view = new LanView({ ...canvas, ownerDocument: { createElement: () => layer.canvas } });
+  const stage = { width: 26, goalY: 100, entities: [] };
+  view.setScene({
+    raceId: 'large-minimap',
+    revision: 1,
+    stage,
+    settings: {},
+    entities: [],
+    fixed: [],
+    balls: Array.from({ length: 300 }, (_, id) => ({ id, name: String(id), color: '#fff' })),
+  });
+  view.state = 'running';
+  let fieldPaints = 0;
+  view.cache.drawMinimap = () => fieldPaints++;
+  const paint = (time, y) => {
+    view.lastDraw = time;
+    view.renderMinimap([], time / 1000, { x: 12, y });
+  };
+  calls.length = 0;
+  paint(1000, 10);
+  paint(1017, 20);
+  assert.equal(fieldPaints, 1, 'map devices and marbles share one minimap sample');
+  const rectangles = calls.filter(([method]) => method === 'strokeRect');
+  assert.equal(rectangles.length, 4);
+  assert.equal(rectangles[2][2] - rectangles[0][2], 10, 'camera tracking updates between minimap samples');
+  view.focusedBallId = 42;
+  paint(1034, 20);
+  assert.equal(fieldPaints, 2, 'changing focus refreshes the highlighted marker immediately');
+  paint(1120, 20);
+  assert.equal(fieldPaints, 3);
+  view.recording = true;
+  paint(1137, 20);
+  assert.equal(fieldPaints, 4, 'recordings render the live minimap at the output cadence');
+  console.log('PASS crowded LAN minimap reuses the field while camera, selection and recording stay live');
+}
 
 {
   const springs = Array.from({ length: 8 }, (_, i) => ({

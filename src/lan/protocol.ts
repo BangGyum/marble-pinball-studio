@@ -23,7 +23,7 @@ export type Scene = {
   fixed: boolean[];
   balls: { id: number; name: string; color: string }[];
 };
-export type SpringLayout = { type: 'spring-layout'; raceId: string; springs: PlacedSpring[] };
+export type SpringLayout = { type: 'spring-layout'; raceId: string; seq?: number; springs: PlacedSpring[] };
 type WireEntity = Omit<MapEntityState, 'shape'> & { shapeIndex?: number; shape?: EntityShape };
 export type WireScene = Omit<Scene, 'settings' | 'entities'> & {
   settings: Omit<Settings, 'stage'>;

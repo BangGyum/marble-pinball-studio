@@ -63,6 +63,9 @@ class Element {
     this.focusOptions = options;
     document.activeElement = this;
   }
+  blur() {
+    if (document.activeElement === this) document.activeElement = null;
+  }
   setAttribute(key, value) {
     this.attributeWrites++;
     this.attributes[key] = value;
@@ -221,7 +224,7 @@ assert.equal(list.hidden, false);
 assert.equal(list.children.length, 2);
 assert.equal(list.children[0].dataset.ready, 'true');
 assert.equal(list.children[0].attributes['aria-label'], '대기 · A');
-list.children[0].events.click();
+list.children[0].events.click({ detail: 0 });
 spectator.update(race, selected);
 assert.equal(list.children[0].attributes['aria-pressed'], 'true');
 list.children[0].events.keydown({ key: 'Enter', preventDefault() {} });
@@ -251,3 +254,33 @@ assert.equal(
   'the row order agrees with circular-goal tracking'
 );
 assert.equal(list.children.length, 2, 'changing maps with the same number of marbles removes the old rows immediately');
+
+race.stage = { goalY: 100 };
+race.state = 'ready';
+race.balls = Array.from({ length: 300 }, (_, id) => ball(id, id, '참가자 ' + id));
+selected = 0;
+spectator.update(race, selected);
+const slots = list.children.slice();
+slots[0].focus();
+slots[0].events.pointerdown();
+const slotMoves = list.moves,
+  slotReplacements = list.replacements;
+race.state = 'running';
+spectator.update(race, selected);
+assert.equal(list.moves, slotMoves);
+assert.equal(list.replacements, slotReplacements);
+assert.ok(list.children.every((item, i) => item === slots[i]));
+assert.equal(document.activeElement, slots[299], 'keyboard focus follows the participant while slots stay attached');
+assert.equal(slots[299].getAttribute('aria-pressed'), 'true');
+assert.equal(slots[0].getAttribute('aria-label'), '1등 참가자 299');
+slots[0].events.click({ detail: 1 });
+assert.equal(selected, null, 'an overtake between pressing and releasing still selects the original marble');
+slots[0].events.click({ detail: 0 });
+assert.equal(selected, 299);
+slots[299].events.keydown({ key: 'Enter', preventDefault() {} });
+assert.equal(selected, 0, 'reused rows act on the marble now displayed');
+race.balls = race.balls.map((b) => ball(b.id, b.y, '새 구슬 ' + b.id));
+spectator.update(race);
+assert.equal(document.activeElement, null, 'changing the race releases the previous participant focus');
+assert.equal(slots[0].children[1].title, '새 구슬 299');
+console.log('PASS 300-player LAN rankings keep slots attached, follow keyboard focus and select the current marble');

@@ -68,19 +68,24 @@ export class SnapshotPlayback {
       this.cursor = clamp(this.cursor + dt * baseRate * this.rate, first.elapsed, latest.elapsed);
     }
     if (minimumElapsed !== undefined) this.cursor = Math.max(this.cursor, Math.min(minimumElapsed, latest.elapsed));
+    return this.current();
+  }
+  current() {
+    const first = this.frames[0],
+      latest = this.frames.at(-1);
+    if (!latest || this.lastNow === undefined) return;
+    const cursor = clamp(this.cursor, first.elapsed, latest.elapsed);
     let before = first,
       after = latest;
     for (const frame of this.frames) {
-      if (frame.elapsed <= this.cursor) before = frame;
+      if (frame.elapsed <= cursor) before = frame;
       else {
         after = frame;
         break;
       }
     }
     const t =
-      before.elapsed === after.elapsed
-        ? 1
-        : clamp((this.cursor - before.elapsed) / (after.elapsed - before.elapsed), 0, 1);
+      before.elapsed === after.elapsed ? 1 : clamp((cursor - before.elapsed) / (after.elapsed - before.elapsed), 0, 1);
     return { before, after, t, elapsed: before.elapsed + (after.elapsed - before.elapsed) * t };
   }
 }

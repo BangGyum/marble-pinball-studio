@@ -346,12 +346,20 @@ console.log('PASS spring placement metadata preserves playback while a new race 
 
 const observer = new LanView(canvas);
 observer.setScene(scene);
+observer.state = 'running';
 observer.setSpringLayout({ type: 'spring-layout', raceId: scene.raceId, springs: [peerSpring] });
 observer.playback.push(frame(0, 1), 0);
 observer.playback.push(frame(0.1, 2), 100);
 observer.draw(100);
 const firedLayout = { type: 'spring-layout', raceId: scene.raceId, springs: [{ ...peerSpring, activatedAt: 0.1 }] };
+const oldObserverDraw = observer.draw;
+let immediateStrokes = 0;
+observer.draw = () => immediateStrokes++;
 observer.setSpringLayout(firedLayout);
+assert.equal(immediateStrokes, 1, 'a new peer activation paints before yielding to the next animation frame');
+observer.setSpringLayout(firedLayout);
+assert.equal(immediateStrokes, 1, 'the same activation does not trigger a second immediate paint');
+observer.draw = oldObserverDraw;
 observer.draw(101);
 assert.equal(observer.displayedElapsed, 0.1, 'a peer activation can only advance to a received pose');
 observer.playback.push(frame(0.1 + 1 / 60, 3), 117);
@@ -359,6 +367,21 @@ observer.draw(117);
 assert.equal(observer.displayedElapsed, 0.1 + 1 / 60, 'observers immediately display the first authoritative stroke');
 observer.setSpringLayout(firedLayout);
 assert.equal(observer.firstSpringStroke, undefined, 'repeated layouts do not retrigger the catch-up');
+
+const sequenced = new LanView(canvas);
+sequenced.setScene(scene);
+sequenced.setSpringLayout({ ...firedLayout, seq: 4 });
+const confirmedSprings = sequenced.placedSprings;
+for (const seq of [3, 4]) {
+  sequenced.setSpringLayout({ type: 'spring-layout', raceId: scene.raceId, springs: [peerSpring], seq });
+  assert.equal(sequenced.placedSprings, confirmedSprings, 'a late or duplicate layout cannot re-arm the spring');
+}
+sequenced.setScene({ ...scene, raceId: 'next-layout-race' });
+sequenced.setSpringLayout({ ...firedLayout, seq: 5 });
+assert.equal(sequenced.placedSprings.length, 0, 'an early or delayed layout from a different race is ignored');
+sequenced.setSpringLayout({ type: 'spring-layout', raceId: 'next-layout-race', springs: [peerSpring], seq: 1 });
+assert.deepEqual(sequenced.placedSprings, [peerSpring]);
+console.log('PASS independent spring and scene streams keep the latest layout for the current race');
 
 const strokeView = new LanView(canvas);
 strokeView.setScene(scene);
@@ -878,6 +901,31 @@ for (const [index, state] of ['placed', 'used'].entries()) {
   assert.equal(springUpdates, index + 1);
 }
 console.log('PASS spring inventory changes immediately update buttons without refreshing the rankings');
+
+const raceRefreshes = [];
+rulesUI.collapse = () => {};
+rulesUI.updateRaceUI = (changed, startingCrowd) => raceRefreshes.push([changed, startingCrowd]);
+for (const [previousState, count] of [
+  ['ready', 300],
+  ['ready', 20],
+  ['paused', 300],
+]) {
+  rulesUI.frame = { ...rulesUI.frame, state: previousState };
+  receiveRules({
+    data: JSON.stringify({
+      ...rulesUI.frame,
+      state: 'running',
+      seq: rulesUI.frame.seq + 1,
+      balls: Array.from({ length: count }, (_, id) => [id, 0, 0, 0, 0]),
+    }),
+  });
+}
+assert.deepEqual(raceRefreshes, [
+  [true, true],
+  [true, false],
+  [true, false],
+]);
+console.log('PASS only a crowded launch defers the rankings while updating the race controls');
 
 // Confirmation returns to the race view. Interrupted gestures leave the placement view in place.
 interactive.setScene({ ...scene, raceId: 'placement-edge-cases', revision: 1 });

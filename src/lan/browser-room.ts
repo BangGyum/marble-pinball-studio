@@ -142,7 +142,27 @@ export class BrowserRoomSocket implements RoomPeer {
   }
 }
 
-function fromChannel(channel: RTCDataChannel, peer: RTCPeerConnection, stop = () => {}): BrowserRoomSocket {
+// The normal ordered stream retains every scene, snapshot and layout for late joins.
+// This additional reliable stream can deliver a stroke while an older snapshot is still queued.
+type SpringLane = { channel?: RTCDataChannel; host: boolean };
+const firePrefix = '{"type":"use-spring",';
+const layoutPrefix = '{"type":"spring-layout",';
+
+function attachSpringLane(lane: SpringLane, channel: RTCDataChannel, socket: BrowserRoomSocket) {
+  lane.channel = channel;
+  const prefix = '1' + (lane.host ? firePrefix : layoutPrefix);
+  channel.onmessage = ({ data }) => {
+    if (typeof data !== 'string' || data.length > 12_001 || !data.startsWith(prefix)) return socket.close();
+    socket.receive(data.slice(1));
+  };
+}
+
+function fromChannel(
+  channel: RTCDataChannel,
+  peer: RTCPeerConnection,
+  lane: SpringLane,
+  stop = () => {}
+): BrowserRoomSocket {
   let pieces: string[] = [];
   let length = 0;
   // An ordinary LAN scene may exceed the per-message SCTP limit.
@@ -150,6 +170,20 @@ function fromChannel(channel: RTCDataChannel, peer: RTCPeerConnection, stop = ()
   const socket = new BrowserRoomSocket(
     (data) => {
       try {
+        if (
+          lane.channel?.readyState === 'open' &&
+          data.length <= chunkSize &&
+          data.startsWith(lane.host ? layoutPrefix : firePrefix)
+        ) {
+          try {
+            lane.channel.send('1' + data);
+            // A command must execute once. The original layout is also sent in scene order.
+            if (!lane.host) return;
+          } catch {
+            lane.channel.close();
+            lane.channel = undefined;
+          }
+        }
         for (let i = 0; i < data.length; ) {
           let end = Math.min(i + chunkSize, data.length);
           const lastUnit = data.charCodeAt(end - 1);
@@ -231,8 +265,9 @@ async function hostRoom(roomEntry: Entry) {
   const sessions = new Map<string, RoomSession>();
   const connected = new Map<string, BrowserRoomSocket>();
   const host: RoomSession = { role: 'host', name: '방장', results: new Map() };
+  // Preserve message order and finish the current handler without waiting behind another physics timer.
   const panel = new BrowserRoomSocket(
-    (data) => setTimeout(() => room.receive(localPeer, data), 0),
+    (data) => queueMicrotask(() => room.receive(localPeer, data)),
     () => {
       signal.close();
       for (const { socket } of peers.values()) socket.close();
@@ -245,7 +280,7 @@ async function hostRoom(roomEntry: Entry) {
       return panel.readyState;
     },
     bufferedAmount: 0,
-    send: (data) => setTimeout(() => panel.receive(data), 0),
+    send: (data) => queueMicrotask(() => panel.receive(data)),
     close: () => panel.close(),
     terminate: () => panel.close(),
   };
@@ -271,7 +306,8 @@ async function hostRoom(roomEntry: Entry) {
         const peer = new RTCPeerConnection({ iceServers: [] });
         const channel = peer.createDataChannel('pinball', { ordered: true });
         let token: string | undefined;
-        const socket = fromChannel(channel, peer, () => {
+        const lane: SpringLane = { host: true };
+        const socket = fromChannel(channel, peer, lane, () => {
           clearTimeout(timer);
           peers.delete(message.peer);
           room.disconnect(socket);
@@ -305,6 +341,13 @@ async function hostRoom(roomEntry: Entry) {
             connected.get(token)?.close();
             connected.set(token, socket);
             clearTimeout(timer);
+            if (hello.springLane === true) {
+              try {
+                attachSpringLane(lane, peer.createDataChannel('pinball-springs'), socket);
+              } catch {
+                // A peer can still play over the original ordered channel.
+              }
+            }
             room.connect(socket, session);
           } catch {
             socket.close();
@@ -338,6 +381,7 @@ async function hostRoom(roomEntry: Entry) {
 function joinRoom(roomEntry: Entry, name: string) {
   const signal = signalSocket(roomEntry);
   const peer = new RTCPeerConnection({ iceServers: [] });
+  const lane: SpringLane = { host: false };
   let socket: BrowserRoomSocket | undefined;
   return new Promise<BrowserRoomSocket>((resolve, reject) => {
     const fail = () => {
@@ -364,7 +408,12 @@ function joinRoom(roomEntry: Entry, name: string) {
       if (peer.connectionState === 'failed') fail();
     };
     peer.ondatachannel = ({ channel }) => {
-      const connection = fromChannel(channel, peer, () => signal.close());
+      if (channel.label === 'pinball-springs' && socket) {
+        attachSpringLane(lane, channel, socket);
+        return;
+      }
+      if (channel.label !== 'pinball' || socket) return channel.close();
+      const connection = fromChannel(channel, peer, lane, () => signal.close());
       socket = connection;
       const opened = () => {
         clearTimeout(timer);
@@ -375,7 +424,7 @@ function joinRoom(roomEntry: Entry, name: string) {
         setTimeout(() => {
           if (connection.readyState !== WebSocket.CONNECTING) return;
           connection.open();
-          connection.send(JSON.stringify({ type: 'hello', token, name }));
+          connection.send(JSON.stringify({ type: 'hello', token, name, springLane: true }));
         }, 0);
       };
       if (channel.readyState === 'open') opened();
