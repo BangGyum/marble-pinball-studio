@@ -114,6 +114,7 @@ export class Box2dPhysics implements IPhysics {
   private windTime = 0;
   private reinforcedWalls?: WallGuard;
   private collisionSubsteps = 4;
+  private limitDenseMarbleCcd = false;
   private deleteCandidates: Box2D.b2Body[] = [];
   // Moving obstacle poses (x, angle) before the latest step, for drawing between steps.
   private previousPoses = new Float64Array(0);
@@ -161,6 +162,7 @@ export class Box2dPhysics implements IPhysics {
     this.exitBridge = undefined;
     this.reinforcedWalls = undefined;
     this.collisionSubsteps = 4;
+    this.limitDenseMarbleCcd = false;
     this.bridgeBodies.clear();
     for (const entity of this.entities) this.world.DestroyBody(entity.body);
     for (const body of this.deleteCandidates) this.world.DestroyBody(body);
@@ -218,6 +220,7 @@ export class Box2dPhysics implements IPhysics {
     const hasMovingDevices = stage.entities?.some((e) => e.type === 'kinematic');
     this.collisionSubsteps = backed.length && (needsFineSteps || hasMovingDevices) ? 16 : 4;
     this.reinforcedWalls = !needsFineSteps && backed.length ? new WallGuard({ ...stage, entities: backed }) : undefined;
+    this.limitDenseMarbleCcd = stage.art?.style === 'jackpot';
     this.createEntities(
       (stage.entities ?? []).map((entity) =>
         this.randomizeStart &&
@@ -1089,6 +1092,8 @@ export class Box2dPhysics implements IPhysics {
     const substeps = this.collisionSubsteps;
     const reinforced = substeps === 4 && this.reinforcedWalls;
     const dt = seconds / substeps;
+    const limitMarbleCcd = this.limitDenseMarbleCcd && reinforced;
+    const bulletSpeedSquared = (MARBLE_RADIUS / (2 * dt)) ** 2;
     for (let i = 0; i < substeps; i++) {
       if (this.waterZones.length) this.applyWater(dt);
       this.motionTime += dt;
@@ -1140,6 +1145,15 @@ export class Box2dPhysics implements IPhysics {
       const guard = !!beforeSubstep && needsSweep !== false && this.entities.length > 0;
       const bubbleCapturing = this.bubbleRide?.needsSweep(this.motionTime, dt) ?? false;
       if (guard || bubbleCapturing || reinforced) this.recordSweep(guard);
+      if (limitMarbleCcd) {
+        // Box2D sweeps against fixed and kinematic geometry regardless of the bullet flag.
+        // For marble pairs, keep the sweep when either marble could move over half a radius per substep.
+        for (const body of bodies) {
+          const { x, y } = body.GetLinearVelocity();
+          const fast = x * x + y * y > bulletSpeedSquared;
+          if (body.IsBullet() !== fast) body.SetBullet(fast);
+        }
+      }
       this.world.Step(dt, 8, substeps === 4 ? 4 : 8);
       if (guard) this.guardMapCrossings();
       // Check reinforced rails at each solver step so a rotor cannot push a marble through between ticks.

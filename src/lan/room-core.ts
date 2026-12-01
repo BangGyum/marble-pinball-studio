@@ -26,6 +26,7 @@ export type RoomPeer = {
   readonly readyState: number;
   readonly bufferedAmount: number;
   send(data: string): void;
+  sendLatestFrame?(data: string): boolean;
   close(code?: number, reason?: string): void;
   terminate(): void;
 };
@@ -187,6 +188,10 @@ export async function createRaceRoom(
     const entities = mapEntities();
     const snapshot = frame(entities),
       hasSprings = entities.some((e) => e.shape.type === 'box' && e.shape.spring);
+    const latestPositions =
+      snapshot.state === 'running' &&
+      race.stage.art?.style === 'jackpot' &&
+      !entities.some(({ shape }) => shape.type === 'circle' && shape.launcher);
     guidesSentAt = race.elapsed;
     // Only the last fields are private. Serialize all marble positions once, even with ten different springs.
     let common: string | undefined;
@@ -204,7 +209,8 @@ export async function createRaceRoom(
         data = common + ',' + key.slice(1);
         frames.set(key, data);
       }
-      send(ws, data);
+      // Jackpot positions are full snapshots. Initial sync and non-running states stay reliable.
+      if (!latestPositions || !ws.sendLatestFrame?.(data)) send(ws, data);
     }
     return race.state === 'running' && (hasSprings || activeSprings.size > 0);
   }

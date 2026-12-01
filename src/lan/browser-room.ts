@@ -111,6 +111,7 @@ export class BrowserRoomSocket implements RoomPeer {
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
+  sendLatestFrame?: (data: string) => boolean;
 
   constructor(
     private transmit: (data: string) => void,
@@ -142,7 +143,7 @@ export class BrowserRoomSocket implements RoomPeer {
   }
 }
 
-// The normal ordered stream retains every scene, snapshot and layout for late joins.
+// The normal ordered stream retains scenes, initial snapshots and layouts for late joins.
 // This additional reliable stream can deliver a stroke while an older snapshot is still queued.
 type SpringLane = { channel?: RTCDataChannel; host: boolean };
 const firePrefix = '{"type":"use-spring",';
@@ -154,6 +155,27 @@ function attachSpringLane(lane: SpringLane, channel: RTCDataChannel, socket: Bro
   channel.onmessage = ({ data }) => {
     if (typeof data !== 'string' || data.length > 12_001 || !data.startsWith(prefix)) return socket.close();
     socket.receive(data.slice(1));
+  };
+}
+
+const frameLane = 'pinball-positions';
+const framePrefix = '{"type":"frame",';
+const maxFrameLength = 16_000;
+
+function attachFrameSender(peer: RTCPeerConnection, socket: BrowserRoomSocket) {
+  const frames = peer.createDataChannel(frameLane, { ordered: false, maxRetransmits: 0 });
+  socket.sendLatestFrame = (data) => {
+    if (frames.readyState !== 'open' || data.length > Math.min(maxFrameLength, peer.sctp?.maxMessageSize ?? 0))
+      return false;
+    // Leave the association free for spring events if the peer is already catching up.
+    if (frames.bufferedAmount >= maxFrameLength) return true;
+    try {
+      frames.send(data);
+      return true;
+    } catch {
+      frames.close();
+      return false;
+    }
   };
 }
 
@@ -348,6 +370,13 @@ async function hostRoom(roomEntry: Entry) {
                 // A peer can still play over the original ordered channel.
               }
             }
+            if (hello.frameLane === true) {
+              try {
+                attachFrameSender(peer, socket);
+              } catch {
+                // The ordered stream also supports running frames.
+              }
+            }
             room.connect(socket, session);
           } catch {
             socket.close();
@@ -408,6 +437,14 @@ function joinRoom(roomEntry: Entry, name: string) {
       if (peer.connectionState === 'failed') fail();
     };
     peer.ondatachannel = ({ channel }) => {
+      if (channel.label === frameLane && socket) {
+        const connection = socket;
+        channel.onmessage = ({ data }) => {
+          if (typeof data === 'string' && data.length <= maxFrameLength && data.startsWith(framePrefix))
+            connection.receive(data);
+        };
+        return;
+      }
       if (channel.label === 'pinball-springs' && socket) {
         attachSpringLane(lane, channel, socket);
         return;
@@ -424,7 +461,7 @@ function joinRoom(roomEntry: Entry, name: string) {
         setTimeout(() => {
           if (connection.readyState !== WebSocket.CONNECTING) return;
           connection.open();
-          connection.send(JSON.stringify({ type: 'hello', token, name, springLane: true }));
+          connection.send(JSON.stringify({ type: 'hello', token, name, springLane: true, frameLane: true }));
         }, 0);
       };
       if (channel.readyState === 'open') opened();
