@@ -636,6 +636,14 @@ export class LanView {
   private raceScale() {
     return Math.min(this.width / 20, this.height / 13, 70) * this.zoom;
   }
+  private viewBounds({ x, y }: { x: number; y: number }, scale: number): ViewBounds {
+    return {
+      left: x - (this.width * 0.56) / scale,
+      right: x + (this.width * 0.44) / scale,
+      top: y - (this.height * 0.43) / scale,
+      bottom: y + (this.height * 0.57) / scale,
+    };
+  }
   private viewScale() {
     if (this.springPlacement?.active) return this.raceScale();
     if (this.state === 'ready' && this.dolphinOverview && this.scene)
@@ -822,7 +830,11 @@ export class LanView {
     const { balls } = this;
     const selected = balls.find((b) => b.id === this.focusedBallId);
     const target = selected ?? lastRacing ?? balls.find((ball) => ball.rank === balls.length);
-    const reduceDetail = (hostCrowd || this.reduceCrowdDetail) && this.state === 'running' && activeCount >= 128;
+    // Jackpot's packed start can overload every viewer before adaptive rendering has a sample.
+    const jackpot = scene.stage.art?.style === 'jackpot' && !scene.settings.stage;
+    const jackpotLaunch = crowded && jackpot && balls.length >= 256 && after.elapsed < 6;
+    const reduceDetail =
+      (hostCrowd || this.reduceCrowdDetail || jackpotLaunch) && this.state === 'running' && activeCount >= 128;
     if (this.state === 'running' && before.seq !== this.elasticFrameSeq) {
       this.elasticFrameSeq = before.seq;
       if (before.state === 'running') {
@@ -848,12 +860,26 @@ export class LanView {
     }
     const cam = this.manual ?? this.camera;
     this.updateSpringView(cam, scale);
-    const view = {
-      left: cam.x - (w * 0.56) / scale,
-      right: cam.x + (w * 0.44) / scale,
-      top: cam.y - (h * 0.43) / scale,
-      bottom: cam.y + (h * 0.57) / scale,
-    };
+    const view = this.viewBounds(cam, scale);
+    if (
+      jackpot &&
+      this.state === 'ready' &&
+      !this.canControl &&
+      balls.length >= 256 &&
+      !this.recording &&
+      !this.springPlacement.active &&
+      !this.dolphinOverview &&
+      typeof OffscreenCanvas !== 'undefined'
+    ) {
+      // Viewers keep this viewport size at launch. Rasterize the fixed field before every viewer needs it.
+      const launchScale = this.raceScale();
+      this.prepareJackpotField(
+        scene,
+        this.viewBounds(cam, launchScale),
+        launchScale,
+        this.renderResolution.ratio(devicePixelRatio, true)
+      );
+    }
     const beforePositions = this.framePositions(before),
       afterPositions = this.framePositions(after),
       entities = this.entities;
@@ -871,7 +897,7 @@ export class LanView {
     ctx.translate(w * 0.56 - cam.x * scale, h * 0.43 - cam.y * scale);
     ctx.scale(scale, scale);
     const jackpotDevices =
-      crowded && scene.stage.art?.style === 'jackpot' && !scene.settings.stage && typeof OffscreenCanvas !== 'undefined'
+      crowded && jackpot && typeof OffscreenCanvas !== 'undefined'
         ? this.drawJackpotField(scene, view, scale, dpr)
         : undefined;
     if (!jackpotDevices) drawMapArt(ctx, scene.stage, scale, true, view);
@@ -1112,7 +1138,7 @@ export class LanView {
       );
     }
   }
-  private drawJackpotField(scene: Scene, view: ViewBounds, scale: number, density: number) {
+  private prepareJackpotField(scene: Scene, view: ViewBounds, scale: number, density: number) {
     // The five inlet/mixer walls precede the moving blades. Keep the same layering and pixel density.
     const pixels = scale * density;
     const padX = (view.right - view.left) / 8,
@@ -1148,6 +1174,12 @@ export class LanView {
       drawEntities(layer, this.entities.slice(0, count), scale, -1, false, bounds, true);
       field = this.jackpotField = { canvas, bounds, scale, density, theme, remaining: this.entities.slice(count) };
     }
+    return field;
+  }
+  private drawJackpotField(scene: Scene, view: ViewBounds, scale: number, density: number) {
+    const field = this.prepareJackpotField(scene, view, scale, density);
+    if (!field) return;
+    const pixels = scale * density;
     this.ctx.drawImage(
       field.canvas,
       field.bounds.left,

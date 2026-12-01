@@ -1023,6 +1023,51 @@ crowd.setScene({ ...crowdScene, raceId: 'next-race' });
 assert.equal(crowd.reduceCrowdDetail, false, 'each new race can use the full visual detail again');
 console.log('PASS overloaded LAN spectator keeps every marble visible and preserves the focus label');
 
+{
+  const { neonJackpot: stage } = require('../src/data/neon-jackpot.ts');
+  const view = new LanView(canvas);
+  view.setScene({ ...crowdScene, stage });
+  view.manual = { x: 24, y: 5 };
+  view.focusedBallId = 17;
+  const labels = [];
+  view.cache.drawBall = (_ctx, ball, _scale, _dpr, _x, _y, _squash, showLabel) => {
+    if (showLabel) labels.push(ball.id);
+    return true;
+  };
+  const pack = {
+    ...frame,
+    state: 'running',
+    time: 0,
+    balls: crowdBalls.map(({ id }) => [id, 24, 5, 0, 0]),
+    angles: [],
+    positions: [],
+  };
+  view.push({ ...pack, state: 'ready', seq: 0 });
+  view.draw(80);
+  const readyField = view.jackpotField;
+  assert.ok(readyField, 'viewers prepare the race-scale jackpot layer while waiting');
+  labels.length = 0;
+  view.push(pack);
+  calls.length = 0;
+  view.draw(100);
+  assert.equal(view.jackpotField, readyField, 'launch reuses the prepared layer at the current camera');
+  assert.deepEqual(labels, [17], 'the jackpot launch batches the pack before overload is detected');
+  assert.equal(
+    calls.filter(([method, x, y, radius]) => method === 'arc' && x === 24 && y === 5 && radius === 0.25).length,
+    299
+  );
+  view.recording = true;
+  labels.length = 0;
+  view.draw(116);
+  assert.equal(labels.length, 300, 'recordings keep full detail during launch');
+  view.recording = false;
+  view.push({ ...pack, elapsed: 6, time: 6000, seq: 2 });
+  labels.length = 0;
+  view.draw(132);
+  assert.equal(labels.length, 300, 'a fast spectator resumes full detail once the launch settles');
+  console.log('PASS jackpot launch keeps all marbles visible and resumes normal spectator graphics');
+}
+
 const originalPath2D = global.Path2D;
 global.Path2D = class {
   circles = [];
