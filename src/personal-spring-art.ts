@@ -5,6 +5,47 @@ const sprites = new Map<string, OffscreenCanvas>();
 const pixelBudget = 3 * 1024 * 1024;
 let cachedPixels = 0;
 
+const spriteDensity = (pixels: number) => Math.max(16, 2 ** Math.ceil(Math.log2(pixels)));
+
+function springSprite(width: number, height: number, sample: number, density: number, accent: string, alpha: number) {
+  const half = Math.ceil((Math.max(width, 0.65) + 0.08) * density);
+  const top = Math.ceil((height + 0.08) * density);
+  const bottom = Math.ceil((sample + 0.73) * density);
+  const area = half * 2 * (top + bottom);
+  if (height >= 0.4 || half * 2 > 1024 || area > 750_000) return;
+  const key = `${getSceneTheme()}/${accent}/${width}/${height}/${density}/${sample}/${alpha}`;
+  let sprite = sprites.get(key);
+  if (!sprite) {
+    while (sprites.size >= 12 || cachedPixels + area > pixelBudget) {
+      const [oldKey, oldest] = sprites.entries().next().value!;
+      sprites.delete(oldKey);
+      cachedPixels -= oldest.width * oldest.height;
+      oldest.width = oldest.height = 1;
+    }
+    sprite = new OffscreenCanvas(half * 2, top + bottom);
+    const art = sprite.getContext('2d')!;
+    art.setTransform(density, 0, 0, density, half, top);
+    art.globalAlpha = alpha;
+    paintSpring(art, width, height, sample, accent);
+    sprites.set(key, sprite);
+    cachedPixels += area;
+  }
+  return sprite;
+}
+
+export function preparePersonalSpringStroke(
+  width: number,
+  height: number,
+  distance: number,
+  pixels: number,
+  accent: string
+) {
+  if (typeof OffscreenCanvas === 'undefined') return;
+  const density = spriteDensity(pixels);
+  for (let sample = 0; sample <= Math.round(distance * 4); sample++)
+    springSprite(width, height, sample / 4, density, accent, 1);
+}
+
 // Local -Y is the launch direction. The face follows the collider; the foot stays anchored.
 export function drawPersonalSpring(
   ctx: Context,
@@ -19,35 +60,16 @@ export function drawPersonalSpring(
   if (typeof OffscreenCanvas !== 'undefined') {
     const transform = dpr === undefined ? ctx.getTransform() : undefined;
     const pixels = transform ? Math.hypot(transform.a, transform.b) : scale * (dpr ?? 1);
-    const density = Math.max(16, 2 ** Math.ceil(Math.log2(pixels)));
-    const half = Math.ceil((Math.max(width, 0.65) + 0.08) * density);
-    const top = Math.ceil((height + 0.08) * density);
+    const density = spriteDensity(pixels);
     // Nearby lengths share a bitmap; the actual physics displacement positions both ends below.
     const sample = Math.round(extension * 4) / 4;
-    const bottom = Math.ceil((sample + 0.73) * density);
-    if (height < 0.4 && half * 2 <= 1024 && half * 2 * (top + bottom) <= 750_000) {
-      const alpha = ctx.globalAlpha;
-      const key = `${getSceneTheme()}/${accent}/${width}/${height}/${density}/${sample}/${alpha}`;
-      let sprite = sprites.get(key);
-      if (!sprite) {
-        const area = half * 2 * (top + bottom);
-        while (sprites.size >= 12 || cachedPixels + area > pixelBudget) {
-          const [oldKey, oldest] = sprites.entries().next().value!;
-          sprites.delete(oldKey);
-          cachedPixels -= oldest.width * oldest.height;
-          oldest.width = oldest.height = 1;
-        }
-        sprite = new OffscreenCanvas(half * 2, top + bottom);
-        const art = sprite.getContext('2d')!;
-        art.setTransform(density, 0, 0, density, half, top);
-        art.globalAlpha = alpha;
-        paintSpring(art, width, height, sample, accent);
-        sprites.set(key, sprite);
-        cachedPixels += area;
-      }
+    const alpha = ctx.globalAlpha;
+    const sprite = springSprite(width, height, sample, density, accent, alpha);
+    if (sprite) {
+      const top = Math.ceil((height + 0.08) * density);
       ctx.globalAlpha = 1;
-      const left = -half / density,
-        spriteWidth = sprite.width / density;
+      const spriteWidth = sprite.width / density,
+        left = -spriteWidth / 2;
       const delta = extension - sample;
       if (Math.abs(delta) < 0.00001) {
         ctx.drawImage(sprite, left, -top / density, spriteWidth, sprite.height / density);

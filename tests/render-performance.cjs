@@ -61,7 +61,7 @@ const { setSceneTheme } = require('../src/scene-theme.ts');
 const { visibleArt } = require('../src/art-visibility.ts');
 const { Game } = require('../src/game.ts');
 const { LanView } = require('../src/lan/view.ts');
-const { drawPlacedSprings } = require('../src/lan/spring-placement.ts');
+const { drawPlacedSprings, preparePlacedSpringStroke } = require('../src/lan/spring-placement.ts');
 const { drawWind } = require('../src/wind-render.ts');
 
 {
@@ -193,6 +193,11 @@ const { drawWind } = require('../src/wind-render.ts');
   assert.equal(bitmaps.length, warm, 'a second run allocates no new bitmaps');
   assert.equal(paint(0.65).length, 0, 'expired springs never draw a cached sprite');
   assert.equal(calls.length, 0, 'after all springs expire the renderer makes no canvas calls');
+  preparePlacedSpringStroke(48);
+  const preparedStroke = bitmaps.length;
+  for (let tick = 0; tick < 39; tick++)
+    drawPlacedSprings(ctx, springs, '0', 48, tick / 60, false, { left: 0, right: 30, top: 0, bottom: 20 }, 1);
+  assert.equal(bitmaps.length, preparedStroke, 'the first stroke and return reuse the samples prepared in the lobby');
   const { drawPersonalSpring } = require('../src/personal-spring-art.ts');
   for (let i = 0; i < 16; i++) drawPersonalSpring(ctx, 0.9, 0.18, 0, 160, `rgb(${i},100,120)`, 2);
   const allocated = bitmaps.slice(start).filter((canvas) => canvas.width > 1);

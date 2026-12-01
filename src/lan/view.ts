@@ -25,7 +25,7 @@ import { DOLPHIN_DURATION, validateDolphins, type DolphinSettings } from '../dol
 import { SeaAnimalRenderer as DolphinRenderer } from '../sea-animal-render';
 import type { AnimalKind } from '../sea-animals';
 import { DolphinDrag } from '../dolphin-drag';
-import { PersonalSpringPlacement, drawPlacedSprings } from './spring-placement';
+import { PersonalSpringPlacement, drawPlacedSprings, preparePlacedSpringStroke } from './spring-placement';
 import { isSpringOverlapMessage, springHasExpired, type PlacedSpring, type SpringPlacement } from '../personal-spring';
 
 export class LanView {
@@ -873,12 +873,9 @@ export class LanView {
     ) {
       // Viewers keep this viewport size at launch. Rasterize the fixed field before every viewer needs it.
       const launchScale = this.raceScale();
-      this.prepareJackpotField(
-        scene,
-        this.viewBounds(cam, launchScale),
-        launchScale,
-        this.renderResolution.ratio(devicePixelRatio, true)
-      );
+      const launchDensity = this.renderResolution.ratio(devicePixelRatio, true);
+      this.prepareJackpotField(scene, this.viewBounds(cam, launchScale), launchScale, launchDensity);
+      if (this.placedSprings.length) preparePlacedSpringStroke(launchScale * launchDensity);
     }
     const beforePositions = this.framePositions(before),
       afterPositions = this.framePositions(after),

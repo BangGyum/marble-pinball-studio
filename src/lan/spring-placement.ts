@@ -10,11 +10,21 @@ import {
   type SpringPlacement,
 } from '../personal-spring';
 import { sceneColor } from '../scene-theme';
-import { drawPersonalSpring } from '../personal-spring-art';
+import { drawPersonalSpring, preparePersonalSpringStroke } from '../personal-spring-art';
 
 type Point = { x: number; y: number };
 type ViewBounds = { left: number; right: number; top: number; bottom: number };
 const springShape = personalSpringShape(0);
+
+export function preparePlacedSpringStroke(pixels: number) {
+  preparePersonalSpringStroke(
+    springShape.width,
+    springShape.height,
+    springShape.spring!.distance,
+    pixels,
+    springShape.color!
+  );
+}
 
 export class PersonalSpringPlacement {
   private stage?: StageDef;
