@@ -58,6 +58,7 @@ const { orbitalLock } = require('../src/data/orbital-lock.ts');
 const { fractureCanyon } = require('../src/data/fracture-canyon.ts');
 const { drawMapOverlay } = require('../src/map-art.ts');
 const { setSceneTheme } = require('../src/scene-theme.ts');
+const { setMarbleDesign } = require('../src/marble-design.ts');
 const { visibleArt } = require('../src/art-visibility.ts');
 const { Game } = require('../src/game.ts');
 const { LanView } = require('../src/lan/view.ts');
@@ -1050,6 +1051,25 @@ const crowdBalls = Array.from({ length: 300 }, (_, id) => ({
   name: '구슬 ' + id,
   color: `hsl(${(id * 137.508) % 360} 85% 72%)`,
 }));
+{
+  const cache = new RenderCache();
+  const balls = crowdBalls.map((ball) => ({ ...ball, x: 10, y: 5 }));
+  const paint = () => {
+    cache.prepareMarbleAtlas(balls, 40, 1);
+    calls.length = 0;
+    for (const ball of balls) assert.equal(cache.drawPackedMarble(ctx, ball), true);
+    assert.equal(calls.length, 300);
+    assert.equal(new Set(calls.map(([, image]) => image)).size, 1, 'all 300 marbles use a single texture');
+    assert.equal(new Set(calls.map(([, , x, y]) => `${x}/${y}`)).size, 300, 'each color has a dedicated tile');
+    return calls[0][1];
+  };
+  const ceramic = paint();
+  assert.equal(paint(), ceramic, 'warm paints reuse the texture');
+  setMarbleDesign('racing-band');
+  assert.notEqual(paint(), ceramic, 'a changed design refreshes the whole texture');
+  setMarbleDesign('ceramic');
+  console.log('PASS cached marble sheet keeps all 300 colors and refreshes on a design change');
+}
 const crowdScene = { ...scene, entities: [], fixed: [], balls: crowdBalls };
 crowd.setScene(crowdScene);
 crowd.push({
@@ -1060,8 +1080,11 @@ crowd.push({
   positions: [],
 });
 crowd.focusedBallId = 17;
-const crowdLabels = [];
+const crowdLabels = [],
+  crowdPaints = [];
+crowd.cache.prepareMarbleAtlas = () => {};
 crowd.cache.drawBall = (_ctx, ball, _scale, _dpr, _x, _y, _squash, showLabel) => {
+  crowdPaints.push(ball.color);
   if (showLabel) crowdLabels.push(ball.id);
   return true;
 };
@@ -1070,7 +1093,7 @@ assert.equal(crowdLabels.length, 300, 'a fast spectator gets all labels');
 crowd.canControl = true;
 crowdLabels.length = 0;
 crowd.draw(1);
-assert.deepEqual(crowdLabels, [17], 'the host batches a 300-marble field and keeps the followed label from launch');
+assert.deepEqual(crowdLabels, [17], 'the host keeps the followed label on a 300-marble launch');
 crowd.recording = true;
 crowdLabels.length = 0;
 crowd.draw(1);
@@ -1079,15 +1102,20 @@ crowd.recording = false;
 crowd.canControl = false;
 for (let now = 1; now <= 1201; now += 30) crowd.frame(now);
 crowdLabels.length = 0;
+crowdPaints.length = 0;
 calls.length = 0;
 crowd.draw(1217);
 assert.deepEqual(crowdLabels, [17], 'an overloaded spectator still draws the tracked marble label');
 assert.equal(
   calls.filter(([method, , , radius]) => method === 'arc' && radius === 0.25).length,
-  299,
-  'the other marbles are still drawn at their normal size'
+  0,
+  'the main board never replaces the marbles with plain circles'
 );
-assert.equal(crowd.crowdColors.size, 36, 'the 300 marble colors share a bounded set of draw calls');
+assert.deepEqual(
+  crowdPaints,
+  crowdBalls.map((ball) => ball.color),
+  'each marble keeps its own color and cached artwork'
+);
 const drawTimes = [];
 const drawCrowdFrame = crowd.draw;
 crowd.reduceCrowdDetail = false;
@@ -1141,6 +1169,41 @@ console.log('PASS overloaded LAN spectator keeps every marble visible and preser
 }
 
 {
+  const previousDpr = global.devicePixelRatio;
+  global.devicePixelRatio = 3;
+  try {
+    const mobileCanvas = { ...canvas, getBoundingClientRect: () => ({ width: 412, height: 600 }) };
+    const view = new LanView(mobileCanvas);
+    view.viewportChanged();
+    view.setScene(crowdScene);
+    const ready = {
+      ...frame,
+      state: 'ready',
+      balls: crowdBalls.map(({ id }) => [id, 12, 4, 0, 0]),
+      angles: [],
+      positions: [],
+    };
+    view.push(ready);
+    view.draw(80);
+    assert.deepEqual([mobileCanvas.width, mobileCanvas.height], [515, 750]);
+    view.push({ ...ready, seq: ready.seq + 1, state: 'running', elapsed: 1 / 60 });
+    view.draw(100);
+    assert.deepEqual([mobileCanvas.width, mobileCanvas.height], [515, 750], 'starting leaves the canvas bitmap intact');
+    view.reduceCrowdDetail = true;
+    view.renderResolution.cap = 1;
+    view.drawPressedSpring();
+    assert.deepEqual(
+      [mobileCanvas.width, mobileCanvas.height],
+      [515, 750],
+      'overload and firing keep the same density'
+    );
+  } finally {
+    global.devicePixelRatio = previousDpr;
+  }
+  console.log('PASS narrow high-DPI LAN canvas stays stable across launch, overload and Space');
+}
+
+{
   const { neonJackpot: stage } = require('../src/data/neon-jackpot.ts');
   const view = new LanView(canvas);
   view.setScene({ ...crowdScene, stage });
@@ -1152,8 +1215,11 @@ console.log('PASS overloaded LAN spectator keeps every marble visible and preser
     markerBatches.push(args[3]);
     renderMinimap(...args);
   };
-  const labels = [];
+  const labels = [],
+    paints = [];
+  view.cache.prepareMarbleAtlas = () => {};
   view.cache.drawBall = (_ctx, ball, _scale, _dpr, _x, _y, _squash, showLabel) => {
+    paints.push(ball.color);
     if (showLabel) labels.push(ball.id);
     return true;
   };
@@ -1170,15 +1236,17 @@ console.log('PASS overloaded LAN spectator keeps every marble visible and preser
   const readyField = view.jackpotField;
   assert.ok(readyField, 'viewers prepare the race-scale jackpot layer while waiting');
   labels.length = 0;
+  paints.length = 0;
   view.push(pack);
   calls.length = 0;
   view.draw(100);
   assert.equal(view.jackpotField, readyField, 'launch reuses the prepared layer at the current camera');
   assert.equal(markerBatches.at(-1), true, 'the normal racing path batches dense minimap markers');
-  assert.deepEqual(labels, [17], 'the jackpot launch batches the pack before overload is detected');
-  assert.equal(
-    calls.filter(([method, x, y, radius]) => method === 'arc' && x === 24 && y === 5 && radius === 0.25).length,
-    299
+  assert.deepEqual(labels, [17], 'the jackpot launch reduces labels before overload is detected');
+  assert.deepEqual(
+    paints,
+    crowdBalls.map((ball) => ball.color),
+    'launch draws the chosen design for every marble'
   );
   view.recording = true;
   labels.length = 0;

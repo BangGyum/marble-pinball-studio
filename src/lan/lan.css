@@ -269,6 +269,16 @@ body[data-role="viewer"] #game-view {
   contain-intrinsic-block-size: auto 20px;
 }
 @media (max-width: 600px) {
+  .personal-spring {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #personal-spring-status {
+    min-block-size: 2lh;
+  }
+  .personal-spring-actions {
+    min-block-size: 2.5rem;
+  }
   #ranking-toggle {
     display: block;
     position: absolute;

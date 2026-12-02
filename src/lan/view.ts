@@ -9,7 +9,7 @@ import { getSceneTheme, sceneColor } from '../scene-theme';
 import { drawCelebration } from '../celebration';
 import { drawFunnelEntryCue } from '../funnel-art';
 import { RenderCache } from '../render-cache';
-import { CROWDED_RACE_SIZE, RenderResolution } from '../render-resolution';
+import { CROWDED_PIXEL_RATIO, CROWDED_RACE_SIZE, RenderResolution } from '../render-resolution';
 import { drawMarble, drawMarbleLabel } from '../marble-art';
 import { MarbleElasticity } from '../marble-elasticity';
 import { drawMantaPenalty } from '../manta-penalty';
@@ -689,6 +689,15 @@ export class LanView {
   private raceScale(height = this.height) {
     return Math.min(this.width / 20, height / 13, 70) * this.zoom;
   }
+  private canvasDensity(crowded: boolean, lowerResolution: boolean) {
+    if (this.width <= 600 && this.balls.length >= CROWDED_RACE_SIZE && !this.recording) {
+      // A canvas resize also changes the apparent sharpness of the entire board.
+      const cap = this.canControl && this.balls.length >= 256 ? 0.7 : CROWDED_PIXEL_RATIO;
+      return Math.min(devicePixelRatio, cap);
+    }
+    const density = this.renderResolution.ratio(devicePixelRatio, crowded);
+    return lowerResolution ? Math.min(density, 0.7) : density;
+  }
   private viewBounds({ x, y }: { x: number; y: number }, scale: number, height = this.height): ViewBounds {
     return {
       left: x - (this.width * 0.56) / scale,
@@ -823,12 +832,11 @@ export class LanView {
     const hostCrowd = crowded && this.canControl && this.balls.length >= 256;
     const backingHeight =
       this.state === 'ready' && this.canControl && !this.recording ? Math.max(h, this.jackpotLaunchHeight ?? h) : h;
-    const resolution = this.renderResolution.ratio(devicePixelRatio, crowded);
-    const dpr =
+    const dpr = this.canvasDensity(
+      crowded,
       backingHeight > h ||
-      ((this.reduceCrowdDetail || hostCrowd) && this.state === 'running' && this.balls.length >= 128)
-        ? Math.min(resolution, 0.7)
-        : resolution;
+        ((this.reduceCrowdDetail || hostCrowd) && this.state === 'running' && this.balls.length >= 128)
+    );
     if (this.canvas.width !== Math.round(w * dpr)) this.canvas.width = Math.round(w * dpr);
     if (this.canvas.height !== Math.round(backingHeight * dpr)) this.canvas.height = Math.round(backingHeight * dpr);
     ctx.setTransform(dpr, 0, 0, (dpr * backingHeight) / h, 0, 0);
@@ -1073,18 +1081,18 @@ export class LanView {
       ctx.fillText(scene.stage.art?.style === 'switchback-express' ? '200 OK' : 'FINISH', 1, scene.stage.goalY - 0.4);
     }
     const warmCrowd =
-      !this.canControl &&
+      !this.recording &&
       this.balls.length >= CROWDED_RACE_SIZE &&
       (this.state === 'ready' || activeCount >= CROWDED_RACE_SIZE);
     // Ready zoom is wider than race zoom for a full starting grid. Warm the sharper sprites while players wait.
-    this.cache.beginFrame(warmCrowd && this.state === 'ready' ? this.raceScale() : 0);
+    const warmScale = warmCrowd && this.state === 'ready' ? this.raceScale(backingHeight) : 0;
+    this.cache.beginFrame(warmScale);
+    const useAtlas = !this.recording && (reduceDetail || (this.state === 'ready' && balls.length >= 128));
+    if (useAtlas) this.cache.prepareMarbleAtlas(balls, Math.max(scale, warmScale), dpr);
     const showLabels = !reduceDetail && (w > 600 || activeCount < 40);
-    const batchCrowd = reduceDetail && !scene.stage.exitBridge;
-    if (batchCrowd) this.drawCrowd(view, target);
     for (const ball of balls) {
       if (ball.rank && ball !== selected) continue;
-      const plain = reduceDetail && ball !== target && ball.mantaCaughtAt === undefined;
-      if (batchCrowd && plain) continue;
+      const skipElasticity = reduceDetail && ball !== target && ball.mantaCaughtAt === undefined;
       const showLabel = showLabels || (reduceDetail && ball === target);
       const labelMargin = showLabel ? Math.max(1, (ball.name.length * 17) / scale) : 1;
       if (
@@ -1102,8 +1110,12 @@ export class LanView {
         ctx.stroke();
       }
       ctx.globalAlpha = bridgeBallOpacity(scene.stage, ball);
+      if (useAtlas && !showLabel && ball.mantaCaughtAt === undefined && this.cache.drawPackedMarble(ctx, ball)) {
+        ctx.globalAlpha = 1;
+        continue;
+      }
       const squash =
-        plain || launcherDrawing?.round.has(ball.id)
+        skipElasticity || launcherDrawing?.round.has(ball.id)
           ? undefined
           : (drawMantaPenalty(
               ctx,
@@ -1114,17 +1126,10 @@ export class LanView {
               scale,
               this.reducedMotion?.matches ?? false
             ) ?? this.marbleElasticity.effect(ball.id, now, this.reducedMotion?.matches ?? false));
-      if (plain || !this.cache.drawBall(ctx, ball, scale, dpr, ball.x, ball.y, squash, showLabel)) {
-        // After the bitmap budget runs out, keep the pack moving without hundreds of gradients and text strokes.
-        if (plain || (warmCrowd && this.cache.warming && ball !== target && ball.mantaCaughtAt === undefined)) {
-          ctx.beginPath();
-          ctx.arc(ball.x, ball.y, 0.25, 0, Math.PI * 2);
-          ctx.fillStyle = ball.color;
-          ctx.fill();
-        } else {
-          drawMarble(ctx, ball.x, ball.y, 0.25, ball.color, squash);
-          if (showLabel) drawMarbleLabel(ctx, ball.name, ball.color, ball.x, ball.y, scale);
-        }
+      if (!this.cache.drawBall(ctx, ball, scale, dpr, ball.x, ball.y, squash, showLabel)) {
+        drawMarble(ctx, ball.x, ball.y, 0.25, ball.color, squash);
+        if (showLabel && (!warmCrowd || !this.cache.warming || ball === target || ball.mantaCaughtAt !== undefined))
+          drawMarbleLabel(ctx, ball.name, ball.color, ball.x, ball.y, scale);
       }
       ctx.globalAlpha = 1;
     }
@@ -1196,8 +1201,7 @@ export class LanView {
     height ??= this.height;
     // Prepare the fixed course and spring textures at the running scale and density.
     const scale = this.raceScale(height);
-    const resolution = this.renderResolution.ratio(devicePixelRatio, true);
-    const density = this.canControl ? Math.min(resolution, 0.7) : resolution;
+    const density = this.canvasDensity(true, this.canControl);
     this.prepareJackpotField(this.scene, this.viewBounds(this.manual ?? this.camera, scale, height), scale, density);
     if (this.placedSprings.length) preparePlacedSpringStroke(scale * density);
   }
@@ -1279,12 +1283,17 @@ export class LanView {
     }
     return this.fixedPins;
   }
-  private drawCrowd(view: ViewBounds, target?: Ball, ctx = this.ctx, radius = 0.25) {
+  private drawMinimapMarkers(
+    view: ViewBounds,
+    target: Ball | undefined,
+    ctx: CanvasRenderingContext2D,
+    radius: number
+  ) {
     if (!this.crowdColors) {
       this.crowdColors = new Map();
       for (const ball of this.balls) {
         const hue = /^hsl\(([\d.]+) 85% 72%\)$/.exec(ball.color)?.[1];
-        // Nearby hues share a draw call when the full material is too expensive.
+        // Nearby hues share a draw call on the minimap.
         const color = hue === undefined ? ball.color : `hsl(${(Math.round(Number(hue) / 10) * 10) % 360} 85% 72%)`;
         const group = this.crowdColors.get(color);
         if (group) group.push(ball);
@@ -1390,7 +1399,7 @@ export class LanView {
       this.dolphinRenderer.guides(ctx, stage, this.dolphins, scale, true);
     if (batchMarkers) {
       const target = this.balls.find((ball) => ball.id === this.focusedBallId);
-      this.drawCrowd(
+      this.drawMinimapMarkers(
         { left: 0, right: stage.width ?? 26, top: 0, bottom: stage.goalY },
         target,
         ctx,

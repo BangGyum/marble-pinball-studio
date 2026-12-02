@@ -17,6 +17,16 @@ import type { MarbleSquash } from './marble-elasticity';
 import { getSceneTheme, type SceneTheme } from './scene-theme';
 
 type Sprite = { canvas: OffscreenCanvas; width: number; height: number; left: number; top: number };
+const MARBLE_ATLAS_COLUMNS = 16;
+type MarbleAtlas = {
+  balls: readonly Ball[];
+  key: string;
+  resolution: number;
+  cell: number;
+  canvas: OffscreenCanvas;
+  bitmap?: ImageBitmap;
+  ready: number;
+};
 
 function drawMinimapArt(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
@@ -38,6 +48,7 @@ function drawMinimapArt(
 export class RenderCache {
   private balls = new WeakMap<Ball, { key: string; resolution: number; density: number; sprite: Sprite }>();
   private labels = new WeakMap<Ball, { key: string; font: number; density: number; sprite: Sprite }>();
+  private marbleAtlas?: MarbleAtlas;
   private minimap?: {
     stage: StageDef;
     scale: number;
@@ -65,6 +76,52 @@ export class RenderCache {
     if (label && previous.name === next.name) this.labels.set(next, label);
   }
 
+  prepareMarbleAtlas(balls: readonly Ball[], scale: number, dpr: number) {
+    if (typeof OffscreenCanvas === 'undefined') return;
+    const key = `${getMarbleDesign()}/${getSceneTheme()}`;
+    const resolution = Math.max(8, Math.min(128, Math.ceil((scale * dpr) / 8) * 8));
+    let atlas = this.marbleAtlas;
+    if (!atlas || atlas.balls !== balls || atlas.key !== key || atlas.resolution < resolution) {
+      atlas?.bitmap?.close();
+      const cell = resolution / 2 + 2;
+      const canvas = new OffscreenCanvas(
+        MARBLE_ATLAS_COLUMNS * cell,
+        Math.ceil(balls.length / MARBLE_ATLAS_COLUMNS) * cell
+      );
+      atlas = this.marbleAtlas = { balls, key, resolution, cell, canvas, ready: 0 };
+    }
+    if (atlas.ready === balls.length) return;
+    const ctx = atlas.canvas.getContext('2d')!;
+    const { cell } = atlas;
+    while (atlas.ready < balls.length && performance.now() < this.deadline) {
+      const i = atlas.ready++;
+      const x = (i % MARBLE_ATLAS_COLUMNS) * cell + cell / 2;
+      const y = Math.floor(i / MARBLE_ATLAS_COLUMNS) * cell + cell / 2;
+      drawMarble(ctx, x, y, atlas.resolution / 4, balls[i].color);
+    }
+    if (atlas.ready < balls.length) this.warming = true;
+    else atlas.bitmap = atlas.canvas.transferToImageBitmap?.();
+  }
+
+  drawPackedMarble(ctx: CanvasRenderingContext2D, ball: Ball) {
+    const atlas = this.marbleAtlas;
+    if (!atlas || ball.id >= atlas.ready || atlas.balls[ball.id] !== ball) return false;
+    const { cell, resolution } = atlas;
+    const size = cell / resolution;
+    ctx.drawImage(
+      atlas.bitmap ?? atlas.canvas,
+      (ball.id % MARBLE_ATLAS_COLUMNS) * cell,
+      Math.floor(ball.id / MARBLE_ATLAS_COLUMNS) * cell,
+      cell,
+      cell,
+      ball.x - size / 2,
+      ball.y - size / 2,
+      size,
+      size
+    );
+    return true;
+  }
+
   drawBall(
     ctx: CanvasRenderingContext2D,
     ball: Ball,
@@ -82,10 +139,10 @@ export class RenderCache {
     const resolution = Math.ceil(bitmapScale / 8) * 8;
     const key = `${getMarbleDesign()}/${getSceneTheme()}/${ball.color}`;
     let cached = this.balls.get(ball);
-    const font = marbleLabelFont(scale),
-      rasterFont = Math.ceil(marbleLabelFont(bitmapScale));
-    const labelKey = `${getSceneTheme()}/${ball.color}/${ball.name}`;
-    let label = this.labels.get(ball);
+    const font = showLabel ? marbleLabelFont(scale) : 0,
+      rasterFont = showLabel ? Math.ceil(marbleLabelFont(bitmapScale)) : 0;
+    const labelKey = showLabel ? `${getSceneTheme()}/${ball.color}/${ball.name}` : '';
+    let label = showLabel ? this.labels.get(ball) : undefined;
     // A sharper bitmap remains valid when the camera zooms out or canvas density falls.
     // Keep one bitmap per marble/label, and only replace it for more detail or new content.
     const needsBody = !cached || cached.key !== key || cached.density < resolution * dpr,
