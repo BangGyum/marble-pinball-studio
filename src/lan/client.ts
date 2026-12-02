@@ -30,6 +30,7 @@ const rankings = new Rankings((id) => selectBall(view.focusedBallId === id ? nul
 const rankingList = el('ranking-list'),
   gameView = el('game-view'),
   panel = el('control-panel'),
+  panelReveal = gameView.querySelector<HTMLElement>('.panel-reveal')!,
   results = el('lan-results');
 const names = el<HTMLTextAreaElement>('names'),
   mapSelect = el<HTMLButtonElement>('map-select'),
@@ -111,7 +112,10 @@ function updatePicks(count: number, preferred = preferredPicks) {
 }
 function collapse(collapsed: boolean) {
   if (collapsed && panel.contains(document.activeElement)) el('game').focus({ preventScroll: true });
-  gameView.classList.toggle('controls-collapsed', collapsed);
+  if (gameView.classList.contains('controls-collapsed') !== collapsed) {
+    gameView.classList.toggle('controls-collapsed', collapsed);
+    view.viewportChanged();
+  }
   panel.inert = collapsed;
   el('panel-toggle').setAttribute('aria-expanded', String(!collapsed));
   el('panel-toggle-label').textContent = collapsed ? '게임 설정' : '설정 접기';
@@ -282,6 +286,17 @@ function updateRaceUI(stateChanged: boolean, startingCrowd = false) {
   );
   setText(el('connection'), online ? '실시간 · ' + frame.connected + '개 화면 연결' : '재접속 중');
   el<HTMLSelectElement>('speed').value = String(frame.speed ?? 1);
+  if (
+    view.canControl &&
+    frame.state === 'ready' &&
+    frame.balls.length >= 256 &&
+    scene.stage.art?.style === 'jackpot' &&
+    !scene.settings.stage &&
+    gameView.clientHeight === window.innerHeight
+  ) {
+    const height = view.canvas.getBoundingClientRect().height + panelReveal.getBoundingClientRect().height;
+    view.prepareJackpotLaunch(height);
+  }
 }
 const pending = new Map<
   string,

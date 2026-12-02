@@ -31,6 +31,7 @@ export type RoomPeer = {
   terminate(): void;
 };
 
+const STEP_SECONDS = 1 / 60;
 const round = (n: number) => Math.round(n * 1000) / 1000;
 const allowedKeys = (value: unknown, keys: string[]) =>
   !!value &&
@@ -124,6 +125,9 @@ export async function createRaceRoom(
   }
   function playbackRate() {
     return speed * (boostOwner && performance.now() < boostUntil ? 2 : 1) * race.finishSlowdown();
+  }
+  function crowdedJackpot() {
+    return race.balls.length >= 256 && !settings.stage && race.stage.art?.style === 'jackpot';
   }
   function syncScene(entities: MapEntityState[]) {
     if (entities.length !== scene.entities.length) makeScene(entities);
@@ -327,6 +331,13 @@ export async function createRaceRoom(
       requireThat(race.state === 'ready', '다시 준비한 뒤 시작해 주세요.');
       race.startRace(winningRange(settings.order, race.balls.length, settings.picks), settings.order);
       accumulator = 0;
+      if (typeof document !== 'undefined' && !document.hidden && speed === 1 && crowdedJackpot()) {
+        // Include a moving pose in the start response, before the host resizes and paints the board.
+        lastTick = simulationNow();
+        advance();
+        // Account for the early step on the regular simulation clock.
+        accumulator = -STEP_SECONDS;
+      }
     } else if (msg.type === 'pause') {
       requireThat(race.state === 'running' || race.state === 'paused', '진행 중인 경기가 없습니다.');
       race.pause();
@@ -420,22 +431,26 @@ export async function createRaceRoom(
     // has spare turns to catch up without running several 60Hz steps ahead of an incoming press.
     const shareTurn =
       typeof document !== 'undefined' && !document.hidden && rate === 1 && clients.size > 1 && personalSprings.size > 0;
-    const stepLimit = shareTurn && accumulator < 3 / 60 ? 1 : Math.max(6, Math.ceil(rate * 2));
+    const launchTurn = shareTurn && race.elapsed < 8 && crowdedJackpot();
+    const stepLimit =
+      shareTurn && (launchTurn || accumulator < 3 * STEP_SECONDS) ? 1 : Math.max(6, Math.ceil(rate * 2));
     accumulator += delta * rate;
     let steps = 0;
     while (
-      accumulator >= 1 / 60 &&
+      accumulator >= STEP_SECONDS &&
       race.state === 'running' &&
       steps < stepLimit &&
       performance.now() - tickStarted < 12
     ) {
+      const firstStep = race.elapsed === 0;
       advance();
-      accumulator -= 1 / 60;
+      accumulator -= STEP_SECONDS;
       steps++;
+      if (firstStep && race.elapsed > 0 && typeof document !== 'undefined') broadcast();
     }
     // Keep collision steps fixed; shed overdue wall time instead of starving connections.
     if (shareTurn) accumulator = Math.min(accumulator, 0.1);
-    else if (accumulator >= 1 / 60) accumulator %= 1 / 60;
+    else if (accumulator >= STEP_SECONDS) accumulator %= STEP_SECONDS;
   }, 8);
   // Shorten the interval only in live races with interactive springs.
   function sendSnapshot() {

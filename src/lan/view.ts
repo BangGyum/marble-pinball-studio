@@ -110,6 +110,7 @@ export class LanView {
   private minimapFieldAt = -Infinity;
   private width = 1000;
   private height = 600;
+  private viewportDirty = false;
   private winnerAt = 0;
   private reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : undefined;
   private drainCueAt = 0;
@@ -164,12 +165,7 @@ export class LanView {
       },
       true
     );
-    new ResizeObserver(() => {
-      const size = canvas.getBoundingClientRect();
-      this.width = Math.max(1, size.width);
-      this.height = Math.max(1, size.height);
-      this.renderDirty = true;
-    }).observe(canvas);
+    new ResizeObserver(() => this.updateViewport()).observe(canvas);
     const followMinimap = (event: PointerEvent) => {
       this.renderDirty = true;
       const r = canvas.getBoundingClientRect(),
@@ -500,6 +496,16 @@ export class LanView {
       this.lastDraw = 0;
     }
   }
+  viewportChanged() {
+    this.viewportDirty = this.renderDirty = true;
+  }
+  private updateViewport() {
+    const size = this.canvas.getBoundingClientRect();
+    this.width = Math.max(1, size.width);
+    this.height = Math.max(1, size.height);
+    this.viewportDirty = false;
+    this.renderDirty = true;
+  }
   setScene(scene: Scene) {
     const keepPlayback =
       this.scene?.raceId === scene.raceId &&
@@ -613,6 +619,7 @@ export class LanView {
   }
   push(frame: Frame) {
     if (frame.raceId !== this.scene?.raceId || frame.revision !== this.scene.revision) return;
+    const advancing = this.state === 'running' && frame.state === 'running' && frame.elapsed > this.springElapsed;
     if (frame.state === 'finished' && this.state !== 'finished' && this.recording)
       this.recordStop = setTimeout(() => this.stopRecording(), 1800);
     if (frame.state !== this.state) this.renderDirty = true;
@@ -632,16 +639,21 @@ export class LanView {
     }
     this.state = frame.state;
     this.playback.push(frame);
+    // A visible tab can miss animation callbacks even while fresh positions keep arriving.
+    if (advancing && this.visible && typeof document !== 'undefined' && !document.hidden) {
+      const now = performance.now();
+      if (now - this.lastFrameDraw >= 120) this.frame(now);
+    }
   }
-  private raceScale() {
-    return Math.min(this.width / 20, this.height / 13, 70) * this.zoom;
+  private raceScale(height = this.height) {
+    return Math.min(this.width / 20, height / 13, 70) * this.zoom;
   }
-  private viewBounds({ x, y }: { x: number; y: number }, scale: number): ViewBounds {
+  private viewBounds({ x, y }: { x: number; y: number }, scale: number, height = this.height): ViewBounds {
     return {
       left: x - (this.width * 0.56) / scale,
       right: x + (this.width * 0.44) / scale,
-      top: y - (this.height * 0.43) / scale,
-      bottom: y + (this.height * 0.57) / scale,
+      top: y - (height * 0.43) / scale,
+      bottom: y + (height * 0.57) / scale,
     };
   }
   private viewScale() {
@@ -760,6 +772,7 @@ export class LanView {
   private draw(now: number, keepPlayback = false) {
     const current = keepPlayback ? this.playback.current() : undefined;
     if (keepPlayback && !current) return;
+    if (this.viewportDirty) this.updateViewport();
     const { width: w, height: h, scene } = this;
     const ctx = this.ctx;
     const dt = this.lastDraw ? Math.max(0, Math.min(0.1, (now - this.lastDraw) / 1000)) : 1 / 60;
@@ -861,22 +874,7 @@ export class LanView {
     const cam = this.manual ?? this.camera;
     this.updateSpringView(cam, scale);
     const view = this.viewBounds(cam, scale);
-    if (
-      jackpot &&
-      this.state === 'ready' &&
-      !this.canControl &&
-      balls.length >= 256 &&
-      !this.recording &&
-      !this.springPlacement.active &&
-      !this.dolphinOverview &&
-      typeof OffscreenCanvas !== 'undefined'
-    ) {
-      // Viewers keep this viewport size at launch. Rasterize the fixed field before every viewer needs it.
-      const launchScale = this.raceScale();
-      const launchDensity = this.renderResolution.ratio(devicePixelRatio, true);
-      this.prepareJackpotField(scene, this.viewBounds(cam, launchScale), launchScale, launchDensity);
-      if (this.placedSprings.length) preparePlacedSpringStroke(launchScale * launchDensity);
-    }
+    if (jackpot && !this.canControl) this.prepareJackpotLaunch();
     const beforePositions = this.framePositions(before),
       afterPositions = this.framePositions(after),
       entities = this.entities;
@@ -1134,6 +1132,24 @@ export class LanView {
         this.recording
       );
     }
+  }
+  prepareJackpotLaunch(height = this.height) {
+    if (
+      !this.scene ||
+      this.state !== 'ready' ||
+      this.balls.length < 256 ||
+      this.recording ||
+      this.springPlacement.active ||
+      this.dolphinOverview ||
+      typeof OffscreenCanvas === 'undefined'
+    )
+      return;
+    // Prepare the fixed course and spring textures at the running scale and density.
+    const scale = this.raceScale(height);
+    const resolution = this.renderResolution.ratio(devicePixelRatio, true);
+    const density = this.canControl ? Math.min(resolution, 0.7) : resolution;
+    this.prepareJackpotField(this.scene, this.viewBounds(this.manual ?? this.camera, scale, height), scale, density);
+    if (this.placedSprings.length) preparePlacedSpringStroke(scale * density);
   }
   private prepareJackpotField(scene: Scene, view: ViewBounds, scale: number, density: number) {
     // The five inlet/mixer walls precede the moving blades. Keep the same layering and pixel density.
