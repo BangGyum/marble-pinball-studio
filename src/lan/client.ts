@@ -110,9 +110,10 @@ function updatePicks(count: number, preferred = preferredPicks) {
   if (!count) picks.add(new Option('0명', '0'));
   picks.value = String(Math.min(count, preferred));
 }
-function collapse(collapsed: boolean) {
+function collapse(collapsed: boolean, immediate = false) {
   if (collapsed && panel.contains(document.activeElement)) el('game').focus({ preventScroll: true });
   if (gameView.classList.contains('controls-collapsed') !== collapsed) {
+    gameView.classList.toggle('instant-panel-collapse', immediate);
     gameView.classList.toggle('controls-collapsed', collapsed);
     view.viewportChanged();
   }
@@ -575,7 +576,8 @@ async function connect() {
         frame = incoming;
         view.push(incoming);
         if (stateChanged) {
-          if (incoming.state === 'running') collapse(true);
+          if (incoming.state === 'running')
+            collapse(true, startingCrowd && scene.stage.art?.style === 'jackpot' && !scene.settings.stage);
           if (incoming.state !== 'running') view.onBoost(false);
         }
         if (performance.now() - uiUpdate > 200 || stateChanged) {

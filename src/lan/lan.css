@@ -92,6 +92,11 @@
 body[data-role="viewer"] #game-view {
   min-height: 360px;
 }
+.instant-panel-collapse .panel-reveal,
+.instant-panel-collapse .control-panel,
+.instant-panel-collapse .panel-handle svg {
+  transition: none;
+}
 #participant-join {
   width: min(360px, calc(100% - 32px));
 }

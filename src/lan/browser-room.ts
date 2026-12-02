@@ -111,7 +111,7 @@ export class BrowserRoomSocket implements RoomPeer {
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
-  sendLatestFrame?: (data: string) => boolean;
+  sendLatestFrame?: RoomPeer['sendLatestFrame'];
 
   constructor(
     private transmit: (data: string) => void,
@@ -144,7 +144,7 @@ export class BrowserRoomSocket implements RoomPeer {
 }
 
 // The normal ordered stream retains scenes, initial snapshots and layouts for late joins.
-// This additional reliable stream can deliver a stroke while an older snapshot is still queued.
+// This additional reliable stream can deliver a newer stroke while an earlier message is still queued.
 type SpringLane = { channel?: RTCDataChannel; host: boolean };
 const firePrefix = '{"type":"use-spring",';
 const layoutPrefix = '{"type":"spring-layout",';
@@ -161,21 +161,52 @@ function attachSpringLane(lane: SpringLane, channel: RTCDataChannel, socket: Bro
 const frameLane = 'pinball-positions';
 const framePrefix = '{"type":"frame",';
 const maxFrameLength = 16_000;
+const pendingFrames = new Map<RTCDataChannel, string>();
+let frameSendScheduled = false;
+
+function scheduleFrameSends() {
+  if (frameSendScheduled) return;
+  frameSendScheduled = true;
+  const flush = () => {
+    frameSendScheduled = false;
+    const deadline = performance.now() + 2;
+    for (const [channel, data] of pendingFrames) {
+      pendingFrames.delete(channel);
+      if (channel.readyState === 'open' && channel.bufferedAmount === 0) sendFrame(channel, data);
+      if (performance.now() >= deadline) break;
+    }
+    if (pendingFrames.size) scheduleFrameSends();
+  };
+  // Yield between batches without waiting for the browser's background queue to become idle.
+  setTimeout(flush, 0);
+}
+
+function sendFrame(channel: RTCDataChannel, data: string) {
+  try {
+    channel.send(data);
+    return true;
+  } catch {
+    channel.close();
+    return false;
+  }
+}
 
 function attachFrameSender(peer: RTCPeerConnection, socket: BrowserRoomSocket) {
   const frames = peer.createDataChannel(frameLane, { ordered: false, maxRetransmits: 0 });
-  socket.sendLatestFrame = (data) => {
+  frames.onclose = () => pendingFrames.delete(frames);
+  socket.sendLatestFrame = (data, timing) => {
     if (frames.readyState !== 'open' || data.length > Math.min(maxFrameLength, peer.sctp?.maxMessageSize ?? 0))
       return false;
-    // Leave the association free for spring events if the peer is already catching up.
-    if (frames.bufferedAmount >= maxFrameLength) return true;
-    try {
-      frames.send(data);
-      return true;
-    } catch {
-      frames.close();
-      return false;
+    if (timing !== 'queued') {
+      pendingFrames.delete(frames);
+      // A late timer could leave every observer on the old position. Limit the wait for slow peers.
+      if (timing !== 'first' && frames.bufferedAmount > 0) return true;
+      return sendFrame(frames, data);
     }
+    // Coalesce position fan-out and yield to incoming spring tasks between batches.
+    pendingFrames.set(frames, data);
+    scheduleFrameSends();
+    return true;
   };
 }
 
@@ -187,6 +218,8 @@ function fromChannel(
 ): BrowserRoomSocket {
   let pieces: string[] = [];
   let length = 0;
+  let orderedLayout: string;
+  let layoutTimer: ReturnType<typeof setTimeout> | undefined;
   // An ordinary LAN scene may exceed the per-message SCTP limit.
   const chunkSize = 12_000;
   const socket = new BrowserRoomSocket(
@@ -199,8 +232,20 @@ function fromChannel(
         ) {
           try {
             lane.channel.send('1' + data);
-            // A command must execute once. The original layout is also sent in scene order.
-            if (!lane.host) return;
+            if (lane.host) {
+              // First send the urgent layouts to every peer. Keep a reliable ordered copy for scene changes.
+              orderedLayout = data;
+              layoutTimer ??= setTimeout(() => {
+                layoutTimer = undefined;
+                if (channel.readyState !== 'open') return;
+                try {
+                  channel.send('1' + orderedLayout);
+                } catch {
+                  socket.close();
+                }
+              }, 16);
+            }
+            return;
           } catch {
             lane.channel.close();
             lane.channel = undefined;
@@ -218,6 +263,7 @@ function fromChannel(
       }
     },
     () => {
+      clearTimeout(layoutTimer);
       channel.close();
       peer.close();
       stop();
@@ -365,7 +411,7 @@ async function hostRoom(roomEntry: Entry) {
             clearTimeout(timer);
             if (hello.springLane === true) {
               try {
-                attachSpringLane(lane, peer.createDataChannel('pinball-springs'), socket);
+                attachSpringLane(lane, peer.createDataChannel('pinball-springs', { ordered: false }), socket);
               } catch {
                 // A peer can still play over the original ordered channel.
               }

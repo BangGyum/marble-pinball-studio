@@ -27,6 +27,88 @@ const frame = (elapsed, seq, state = 'running', time = elapsed * 1000, playbackR
   playbackRate,
 });
 const quantile = (values, q) => [...values].sort((a, b) => a - b)[Math.floor((values.length - 1) * q)];
+
+{
+  const source = ts.createSourceFile(
+    'browser-room.ts',
+    fs.readFileSync('src/lan/browser-room.ts', 'utf8'),
+    ts.ScriptTarget.ES2022
+  );
+  const declarations = source.statements
+    .filter((node) =>
+      ['BrowserRoomSocket', 'fromChannel', 'attachFrameSender', 'sendFrame'].includes(node.name?.getText(source))
+    )
+    .map((node) => node.getText(source).replace(/^export /, ''));
+  const timers = new Map();
+  const pendingFrames = new Map();
+  const { fromChannel: connect, attachFrameSender } = vm.runInNewContext(
+    ts.transpileModule(`${declarations.join('\n')}\n({ fromChannel, attachFrameSender });`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText,
+    {
+      WebSocket: { CONNECTING: 0, OPEN: 1, CLOSED: 3 },
+      layoutPrefix: '{"type":"spring-layout",',
+      firePrefix: '{"type":"use-spring",',
+      frameLane: 'pinball-positions',
+      maxFrameLength: 16000,
+      pendingFrames,
+      scheduleFrameSends() {},
+      setTimeout: (callback) => {
+        timers.set(callback, callback);
+        return callback;
+      },
+      clearTimeout: (timer) => timers.delete(timer),
+    }
+  );
+  const lane = () => ({
+    messages: [],
+    readyState: 'open',
+    send(data) {
+      this.messages.push(data);
+    },
+    close() {
+      this.readyState = 'closed';
+    },
+  });
+  const ordered = lane(),
+    urgent = lane(),
+    socket = connect(ordered, { close() {} }, { channel: urgent, host: true });
+  const layout = (seq) => JSON.stringify({ type: 'spring-layout', raceId: 'race', seq, springs: [] });
+  socket.open();
+  socket.send(layout(1));
+  socket.send(layout(2));
+  assert.deepEqual(urgent.messages, ['1' + layout(1), '1' + layout(2)]);
+  assert.deepEqual(ordered.messages, [], 'ordered copies cannot compete with immediate spring fan-out');
+  assert.equal(timers.size, 1, 'one reliable copy can cover the newest complete layout');
+  const sceneMessage = '{"type":"scene"}';
+  socket.send(sceneMessage);
+  const [flush] = timers.values();
+  timers.delete(flush);
+  flush();
+  assert.deepEqual(ordered.messages, ['1' + sceneMessage, '1' + layout(2)]);
+  socket.send(layout(3));
+  socket.close();
+  assert.equal(timers.size, 0, 'closing the room cancels the ordered copy');
+  console.log('PASS immediate spring layout and coalesced scene-ordered fallback');
+
+  const positions = { ...lane(), bufferedAmount: 0 };
+  const observer = {};
+  attachFrameSender({ createDataChannel: () => positions, sctp: { maxMessageSize: 16000 } }, observer);
+  observer.sendLatestFrame('superseded', 'queued');
+  assert.equal(pendingFrames.get(positions), 'superseded');
+  assert.equal(observer.sendLatestFrame('fresh', 'now'), true);
+  assert.equal(pendingFrames.has(positions), false, 'an immediate position cancels the older queued one');
+  positions.bufferedAmount = 1000;
+  assert.equal(observer.sendLatestFrame('stale under load', 'now'), true);
+  observer.sendLatestFrame('first movement', 'first');
+  assert.deepEqual(
+    positions.messages,
+    ['fresh', 'first movement'],
+    'backpressure drops an ordinary pose, never the first'
+  );
+  console.log('PASS dense positions skip the timer, avoid a slow-peer backlog and preserve first motion');
+}
+
 function exercise(hz, clockRate = 1, playbackRate = 1) {
   const playback = new SnapshotPlayback(),
     packets = [];

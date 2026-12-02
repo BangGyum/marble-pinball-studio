@@ -123,11 +123,23 @@ export class Box2dPhysics implements IPhysics {
 
   async init() {
     if (this.world && !this.disposed) return;
-    this.Box2D = await Box2DFactory();
+    this.initWorld(await Box2DFactory());
+  }
+  private initWorld(module: typeof Box2D & EmscriptenModule) {
+    this.Box2D = module;
     this.vector = new this.Box2D.b2Vec2(0, 10);
     this.world = new this.Box2D.b2World(this.vector);
     this.leaks = new this.Box2D.LeakMitigator();
     this.disposed = false;
+  }
+  createStartWarmup(stage: StageDef, balls: readonly { id: number; x: number; y: number }[]) {
+    // Share the loaded WASM code, with separate bodies and no draws from the race's random source.
+    const warmup = new Box2dPhysics();
+    warmup.initWorld(this.Box2D);
+    warmup.createStage({ ...stage, randomizeStart: false });
+    for (const { id, x, y } of balls) warmup.createMarble(id, x, y);
+    warmup.start();
+    return warmup;
   }
   dispose() {
     if (!this.world || this.disposed) return;

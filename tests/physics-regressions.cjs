@@ -39,6 +39,50 @@ const stage = (entities) => validateStage({ title: 'Physics regression', goalY: 
   const physics = new Box2dPhysics();
   await physics.init();
   try {
+    const { neonJackpot } = require('../src/data/neon-jackpot.ts');
+    const spawn = Array.from({ length: 300 }, (_, id) => ({
+      id,
+      x: 10.1 + (neonJackpot.spawnX - 12.85) + (id % 10) * 0.61,
+      y: 5 - Math.floor(id / 10) * 0.62,
+    }));
+    const originalRandom = Math.random;
+    const firstJackpotSecond = async (warmed) => {
+      const physics = new Box2dPhysics();
+      await physics.init();
+      let seed = 42;
+      Math.random = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 2 ** 32;
+      };
+      try {
+        physics.createStage(neonJackpot);
+        for (const { id, x, y } of spawn) physics.createMarble(id, x, y);
+        if (warmed) {
+          const before = seed;
+          const warmup = physics.createStartWarmup(neonJackpot, spawn);
+          try {
+            for (let i = 0; i < 18; i++) warmup.step(1 / 60);
+          } finally {
+            warmup.dispose();
+          }
+          assert.equal(seed, before, 'the warmup does not consume the live random sequence');
+          assert.deepEqual(
+            spawn.map(({ id }) => physics.getMarblePosition(id)).map(({ x, y }) => [x, y]),
+            spawn.map(({ x, y }) => [Math.fround(x), Math.fround(y)]),
+            'warmup leaves every original body at the ready position'
+          );
+        }
+        physics.start();
+        for (let i = 0; i < 60; i++) physics.step(1 / 60);
+        return spawn.map(({ id }) => ({ ...physics.getMarblePosition(id) }));
+      } finally {
+        Math.random = originalRandom;
+        physics.dispose();
+      }
+    };
+    assert.deepEqual(await firstJackpotSecond(true), await firstJackpotSecond(false));
+    console.log('PASS isolated 300-marble warmup preserves ready bodies, random sequence and launch physics');
+
     for (const [substeps, speed] of [
       [4, 80],
       [16, 20],

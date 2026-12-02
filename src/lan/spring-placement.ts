@@ -15,6 +15,8 @@ import { drawPersonalSpring, preparePersonalSpringStroke } from '../personal-spr
 type Point = { x: number; y: number };
 type ViewBounds = { left: number; right: number; top: number; bottom: number };
 const springShape = personalSpringShape(0);
+const ownSpringOpacity = 0.95;
+const peerSpringOpacity = 0.78;
 
 export function preparePlacedSpringStroke(pixels: number) {
   preparePersonalSpringStroke(
@@ -22,7 +24,8 @@ export function preparePlacedSpringStroke(pixels: number) {
     springShape.height,
     springShape.spring!.distance,
     pixels,
-    springShape.color!
+    springShape.color!,
+    [ownSpringOpacity, peerSpringOpacity]
   );
 }
 
@@ -150,7 +153,7 @@ export function drawPlacedSprings(
       x = spring.x + Math.cos(spring.direction) * offset,
       y = spring.y + sin * offset;
     ctx.save();
-    ctx.globalAlpha = active ? 1 : spring.id === ownId ? 0.95 : 0.78;
+    ctx.globalAlpha = active ? 1 : spring.id === ownId ? ownSpringOpacity : peerSpringOpacity;
     ctx.translate(x, y);
     ctx.rotate(spring.direction + Math.PI / 2);
     drawPersonalSpring(ctx, springShape.width, springShape.height, offset, scale, springShape.color!, dpr);

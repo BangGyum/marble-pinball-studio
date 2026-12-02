@@ -2,6 +2,7 @@ import { Race } from '../race';
 import { DEFAULT_MAP_INDEX, stages } from '../data/maps';
 import { parseNames, validateStage, winningRange } from '../model';
 import { validateDolphins } from '../dolphin';
+import { Box2dPhysics } from '../physics-box2d';
 import { personalSpringEntity, springHasExpired, validatePersonalSpring, type PlacedSpring } from '../personal-spring';
 import type { EntityBoxShape, MapEntityState } from '../types/map-entity';
 import {
@@ -26,7 +27,7 @@ export type RoomPeer = {
   readonly readyState: number;
   readonly bufferedAmount: number;
   send(data: string): void;
-  sendLatestFrame?(data: string): boolean;
+  sendLatestFrame?(data: string, timing: 'first' | 'now' | 'queued'): boolean;
   close(code?: number, reason?: string): void;
   terminate(): void;
 };
@@ -60,6 +61,7 @@ export async function createRaceRoom(
   let guidesSentAt = -1;
   let accumulator = 0,
     lastTick = simulationNow();
+  let nextSnapshotAt = 0;
   let speed = 1,
     boostUntil = 0;
   let boostOwner: RoomSession | null = null;
@@ -93,6 +95,8 @@ export async function createRaceRoom(
   let springLayoutDirty = false;
   let springStrokePending = false;
   let springBroadcast: (() => void) | undefined;
+  let cancelJackpotWarmup: (() => void) | undefined;
+  let jackpotWarmed = false;
   function makeScene(entities = mapEntities()) {
     const fixed = new Set(
       (race.stage.entities ?? []).filter((e) => e.type === 'static' && (e.props.life ?? -1) <= 0).map((e) => e.shape)
@@ -111,6 +115,7 @@ export async function createRaceRoom(
     for (const ws of clients.keys()) send(ws, sceneMessage);
   }
   function prepare(preservePlacements = false) {
+    cancelJackpotWarmup?.();
     raceId = randomUUID();
     accumulator = 0;
     boostOwner = null;
@@ -122,12 +127,52 @@ export async function createRaceRoom(
     guidesSentAt = -1;
     race.prepare(settings.stage ?? stages[settings.mapId], parseNames(settings.names), settings.dolphins);
     makeScene();
+    warmJackpotStart();
   }
   function playbackRate() {
     return speed * (boostOwner && performance.now() < boostUntil ? 2 : 1) * race.finishSlowdown();
   }
   function crowdedJackpot() {
     return race.balls.length >= 256 && !settings.stage && race.stage.art?.style === 'jackpot';
+  }
+  function warmJackpotStart() {
+    const physics = race.physics;
+    if (
+      jackpotWarmed ||
+      typeof document === 'undefined' ||
+      document.hidden ||
+      !crowdedJackpot() ||
+      !(physics instanceof Box2dPhysics)
+    )
+      return;
+    let warmup: Box2dPhysics | undefined;
+    let steps = 0;
+    const step = () => {
+      if (document.hidden) return cancelJackpotWarmup?.();
+      warmup ??= physics.createStartWarmup(race.stage, race.balls);
+      warmup.step(STEP_SECONDS);
+      if (++steps < 18) timer = setTimeout(step, 12);
+      else {
+        jackpotWarmed = true;
+        cancelJackpotWarmup?.();
+      }
+    };
+    let timer = setTimeout(step, 32);
+    cancelJackpotWarmup = () => {
+      clearTimeout(timer);
+      warmup?.dispose();
+      cancelJackpotWarmup = undefined;
+    };
+  }
+  function publishWithPhysics() {
+    return (
+      typeof document !== 'undefined' &&
+      !document.hidden &&
+      speed === 1 &&
+      race.state === 'running' &&
+      race.balls.length - race.arrivals.length >= 128 &&
+      crowdedJackpot()
+    );
   }
   function syncScene(entities: MapEntityState[]) {
     if (entities.length !== scene.entities.length) makeScene(entities);
@@ -196,6 +241,9 @@ export async function createRaceRoom(
       snapshot.state === 'running' &&
       race.stage.art?.style === 'jackpot' &&
       !entities.some(({ shape }) => shape.type === 'circle' && shape.launcher);
+    const springRace = race.state === 'running' && (hasSprings || activeSprings.size > 0);
+    const denseCadence = publishWithPhysics() && !springRace;
+    const timing = snapshot.elapsed <= STEP_SECONDS ? 'first' : denseCadence ? 'now' : 'queued';
     guidesSentAt = race.elapsed;
     // Only the last fields are private. Serialize all marble positions once, even with ten different springs.
     let common: string | undefined;
@@ -214,9 +262,12 @@ export async function createRaceRoom(
         frames.set(key, data);
       }
       // Jackpot positions are full snapshots. Initial sync and non-running states stay reliable.
-      if (!latestPositions || !ws.sendLatestFrame?.(data)) send(ws, data);
+      if (!latestPositions || !ws.sendLatestFrame?.(data, timing)) send(ws, data);
     }
-    return race.state === 'running' && (hasSprings || activeSprings.size > 0);
+    // Leave room for browser scheduling jitter while the dense 1x pack is still moving together.
+    const interval = springRace ? 25 : denseCadence ? 40 : 50;
+    nextSnapshotAt = snapshot.time + interval;
+    return interval;
   }
   function personalSpringStatus(session: RoomSession): NonNullable<Frame['personalSpring']> {
     const spring = personalSprings.get(session);
@@ -329,6 +380,7 @@ export async function createRaceRoom(
       } else prepare(msg.shuffle === true && sameReadyMap);
     } else if (msg.type === 'start') {
       requireThat(race.state === 'ready', '다시 준비한 뒤 시작해 주세요.');
+      cancelJackpotWarmup?.();
       race.startRace(winningRange(settings.order, race.balls.length, settings.picks), settings.order);
       accumulator = 0;
       if (typeof document !== 'undefined' && !document.hidden && speed === 1 && crowdedJackpot()) {
@@ -448,14 +500,20 @@ export async function createRaceRoom(
       steps++;
       if (firstStep && race.elapsed > 0 && typeof document !== 'undefined') broadcast();
     }
+    // Publish a fresh pose if physics finished before the regular snapshot timer had a turn.
+    if (steps && publishWithPhysics() && performance.now() >= nextSnapshotAt) broadcast();
     // Keep collision steps fixed; shed overdue wall time instead of starving connections.
     if (shareTurn) accumulator = Math.min(accumulator, 0.1);
     else if (accumulator >= STEP_SECONDS) accumulator %= STEP_SECONDS;
   }, 8);
   // Shorten the interval only in live races with interactive springs.
   function sendSnapshot() {
-    const springRace = broadcast();
-    snapshots = setTimeout(sendSnapshot, springRace ? 25 : 50);
+    const remaining = nextSnapshotAt - performance.now();
+    if (remaining > 0 && publishWithPhysics()) {
+      snapshots = setTimeout(sendSnapshot, remaining);
+      return;
+    }
+    snapshots = setTimeout(sendSnapshot, broadcast());
   }
   let snapshots = setTimeout(sendSnapshot, 50);
   return {
@@ -465,6 +523,7 @@ export async function createRaceRoom(
     disconnect,
     receive,
     close() {
+      cancelJackpotWarmup?.();
       springBroadcast?.();
       clearInterval(timer);
       clearTimeout(snapshots);

@@ -195,6 +195,17 @@ const { drawWind } = require('../src/wind-render.ts');
   assert.equal(calls.length, 0, 'after all springs expire the renderer makes no canvas calls');
   preparePlacedSpringStroke(48);
   const preparedStroke = bitmaps.length;
+  drawPlacedSprings(
+    ctx,
+    springs.map((spring) => ({ ...spring, activatedAt: undefined })),
+    '0',
+    48,
+    0,
+    false,
+    { left: 0, right: 30, top: 0, bottom: 20 },
+    1
+  );
+  assert.equal(bitmaps.length, preparedStroke, 'own and peer resting sprites are prepared at the race density');
   for (let tick = 0; tick < 39; tick++)
     drawPlacedSprings(ctx, springs, '0', 48, tick / 60, false, { left: 0, right: 30, top: 0, bottom: 20 }, 1);
   assert.equal(bitmaps.length, preparedStroke, 'the first stroke and return reuse the samples prepared in the lobby');
@@ -953,6 +964,70 @@ assert.equal(scene.entities[0].x, 10, 'render interpolation never mutates the ne
 console.log('PASS LAN entity reuse, per-frame lookup caching and translation reset');
 
 {
+  const browser = { requestAnimationFrame, performance, setTimeout, clearTimeout, document: global.document };
+  let now = 1000,
+    animate,
+    nextTimer = 0;
+  const timers = new Map(),
+    draws = [];
+  global.performance = { now: () => now };
+  global.document = { hidden: false };
+  global.requestAnimationFrame = (callback) => (animate = callback);
+  global.setTimeout = (callback, delay) => {
+    timers.set(++nextTimer, { callback, at: now + delay });
+    return nextTimer;
+  };
+  global.clearTimeout = (timer) => timers.delete(timer);
+  try {
+    const view = new LanView(canvas);
+    view.setScene(scene);
+    view.draw = (time) => draws.push(time);
+    let seq = frame.seq;
+    const positions = (state = 'running') => view.push({ ...frame, seq: ++seq, state, time: now, elapsed: now / 1000 });
+    const advance = (end) => {
+      for (const [id, { callback, at }] of timers) {
+        if (at > end) break;
+        timers.delete(id);
+        now = at;
+        callback();
+      }
+      now = end;
+    };
+
+    positions();
+    animate(now);
+    advance(1033);
+    positions();
+    animate(now);
+    advance(1064);
+    assert.deepEqual(draws, [1000, 1033], 'a regular animation callback prevents a second render');
+    positions();
+    advance(1100);
+    positions();
+    advance(1200);
+    assert.deepEqual(draws.map(Math.round), [1000, 1033, 1097, 1130, 1164, 1197], 'keep drawing between packets');
+
+    animate(now);
+    advance(1240);
+    assert.equal(draws.at(-1), 1200, 'native callback takes over immediately');
+    positions();
+    advance(1440);
+    assert.ok(draws.at(-1) < 1400 && timers.size === 0, 'stop drawing stale positions');
+    positions();
+    global.document.hidden = true;
+    advance(1450);
+    assert.ok(draws.at(-1) < 1400 && timers.size === 0, 'background tabs do not continue fallback rendering');
+    global.document.hidden = false;
+    positions();
+    positions('paused');
+    assert.equal(timers.size, 0, 'pause cancels fallback rendering');
+  } finally {
+    Object.assign(global, browser);
+  }
+  console.log('PASS LAN animation callback loss keeps rendering fresh buffered positions at 30 Hz');
+}
+
+{
   const view = new LanView(canvas);
   view.setScene(scene);
   view.cache.beginFrame();
@@ -1030,10 +1105,53 @@ console.log('PASS overloaded LAN spectator keeps every marble visible and preser
 
 {
   const { neonJackpot: stage } = require('../src/data/neon-jackpot.ts');
+  let height = 600;
+  const hostCanvas = { ...canvas, getBoundingClientRect: () => ({ width: 1000, height }) };
+  const view = new LanView(hostCanvas);
+  view.canControl = true;
+  view.setScene({ ...crowdScene, stage });
+  const ready = {
+    ...frame,
+    state: 'ready',
+    balls: crowdBalls.map(({ id }) => [id, 24, 5, 0, 0]),
+    angles: [],
+    positions: [],
+  };
+  view.push(ready);
+  view.prepareJackpotLaunch(800);
+  calls.length = 0;
+  view.draw(80);
+  assert.deepEqual(
+    [hostCanvas.width, hostCanvas.height],
+    [700, 560],
+    'prepare the race bitmap before the panel closes'
+  );
+  assert.deepEqual(calls[0], ['setTransform', 0.7, 0, 0, 560 / 600, 0, 0]);
+  height = 800;
+  view.viewportChanged();
+  view.push({ ...ready, seq: ready.seq + 1, state: 'running', elapsed: 1 / 60 });
+  calls.length = 0;
+  view.draw(100);
+  assert.deepEqual([hostCanvas.width, hostCanvas.height], [700, 560], 'the first racing frame reuses the bitmap');
+  assert.deepEqual(calls[0], ['setTransform', 0.7, 0, 0, 0.7, 0, 0]);
+  view.recording = true;
+  view.draw(116);
+  assert.deepEqual([hostCanvas.width, hostCanvas.height], [1000, 800], 'recording keeps normal resolution');
+  console.log('PASS LAN jackpot host keeps its canvas bitmap through the ready-to-race resize');
+}
+
+{
+  const { neonJackpot: stage } = require('../src/data/neon-jackpot.ts');
   const view = new LanView(canvas);
   view.setScene({ ...crowdScene, stage });
   view.manual = { x: 24, y: 5 };
   view.focusedBallId = 17;
+  const markerBatches = [];
+  const renderMinimap = view.renderMinimap.bind(view);
+  view.renderMinimap = (...args) => {
+    markerBatches.push(args[3]);
+    renderMinimap(...args);
+  };
   const labels = [];
   view.cache.drawBall = (_ctx, ball, _scale, _dpr, _x, _y, _squash, showLabel) => {
     if (showLabel) labels.push(ball.id);
@@ -1056,6 +1174,7 @@ console.log('PASS overloaded LAN spectator keeps every marble visible and preser
   calls.length = 0;
   view.draw(100);
   assert.equal(view.jackpotField, readyField, 'launch reuses the prepared layer at the current camera');
+  assert.equal(markerBatches.at(-1), true, 'the normal racing path batches dense minimap markers');
   assert.deepEqual(labels, [17], 'the jackpot launch batches the pack before overload is detected');
   assert.equal(
     calls.filter(([method, x, y, radius]) => method === 'arc' && x === 24 && y === 5 && radius === 0.25).length,
@@ -1064,13 +1183,58 @@ console.log('PASS overloaded LAN spectator keeps every marble visible and preser
   view.recording = true;
   labels.length = 0;
   view.draw(116);
+  assert.equal(markerBatches.at(-1), false, 'recordings keep the original minimap colors');
   assert.equal(labels.length, 300, 'recordings keep full detail during launch');
   view.recording = false;
   view.push({ ...pack, elapsed: 6, time: 6000, seq: 2 });
   labels.length = 0;
   view.draw(132);
-  assert.equal(labels.length, 300, 'a fast spectator resumes full detail once the launch settles');
-  console.log('PASS jackpot launch keeps all marbles visible and resumes normal spectator graphics');
+  assert.deepEqual(labels, [17], 'crossing six seconds must not restore detail while 300 marbles are active');
+  view.playback.reset();
+  view.push({
+    ...pack,
+    elapsed: 7,
+    time: 7000,
+    seq: 3,
+    balls: pack.balls.map(([id, x, y, angle]) => [id, x, y, angle, id < 127 ? 0 : id - 126]),
+  });
+  labels.length = 0;
+  view.draw(148);
+  assert.equal(labels.length, 127, 'the spectator resumes full detail as the field thins');
+  console.log('PASS jackpot keeps crowded rendering until the active field thins');
+}
+
+{
+  const view = new LanView(canvas);
+  const stage = { width: 48, goalY: 80, entities: [] };
+  view.setScene({ ...crowdScene, stage });
+  view.state = 'running';
+  for (const ball of view.balls) {
+    ball.x = 5 + (ball.id % 10);
+    ball.y = 10 + ball.id / 10;
+  }
+  view.focusedBallId = 17;
+  view.cache.drawMinimap = () => {};
+  const paint = (batchMarkers) => {
+    calls.length = 0;
+    view.drawMinimapField(ctx, stage, [], 3.5, 2.5, 1, batchMarkers);
+    return {
+      fills: calls.filter(([name]) => name === 'fill').length,
+      markers: calls.filter(([name]) => name === 'arc'),
+    };
+  };
+  const original = paint(false);
+  const grouped = paint(true);
+  assert.equal(original.fills, 300);
+  assert.ok(grouped.fills <= 37, '36 shared colors and one selected marker');
+  assert.equal(grouped.markers.length, 300, 'batching keeps every visible marble');
+  assert.deepEqual(
+    grouped.markers.at(-1),
+    original.markers[17],
+    'the selected marker stays full size and draws on top'
+  );
+  assert.equal(ctx.fillStyle, '#fff3a8');
+  console.log('PASS dense LAN minimap keeps 300 markers and uses at most 37 fills');
 }
 
 const originalPath2D = global.Path2D;

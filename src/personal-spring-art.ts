@@ -38,12 +38,14 @@ export function preparePersonalSpringStroke(
   height: number,
   distance: number,
   pixels: number,
-  accent: string
+  accent: string,
+  restingAlphas: readonly number[]
 ) {
   if (typeof OffscreenCanvas === 'undefined') return;
   const density = spriteDensity(pixels);
   for (let sample = 0; sample <= Math.round(distance * 4); sample++)
     springSprite(width, height, sample / 4, density, accent, 1);
+  for (const alpha of restingAlphas) springSprite(width, height, 0, density, accent, alpha);
 }
 
 // Local -Y is the launch direction. The face follows the collider; the foot stays anchored.
