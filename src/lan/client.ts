@@ -246,6 +246,7 @@ function updateWinners(scene: Scene, frame: Frame) {
   while (winnerList.children.length > winners.length) winnerList.lastElementChild!.remove();
 }
 let lastStandingsUpdate = -Infinity;
+let standingsIdle: number | undefined;
 function updateRaceUI(stateChanged: boolean, startingCrowd = false) {
   if (!scene || !frame) return;
   updateWinners(scene, frame);
@@ -258,6 +259,10 @@ function updateRaceUI(stateChanged: boolean, startingCrowd = false) {
         ? 1000
         : 2000
       : 500;
+  if (stateChanged && standingsIdle !== undefined) {
+    cancelIdleCallback(standingsIdle);
+    standingsIdle = undefined;
+  }
   // Keep the ready list through launch, then refresh at the usual running cadence.
   if (startingCrowd) lastStandingsUpdate = now;
   else if (
@@ -266,8 +271,25 @@ function updateRaceUI(stateChanged: boolean, startingCrowd = false) {
     frame.balls.length < 64 ||
     now - lastStandingsUpdate >= standingsInterval
   ) {
-    updateStandings();
-    lastStandingsUpdate = now;
+    if (
+      !stateChanged &&
+      frame.state === 'running' &&
+      frame.balls.length >= 128 &&
+      typeof requestIdleCallback === 'function'
+    ) {
+      standingsIdle ??= requestIdleCallback(
+        () => {
+          standingsIdle = undefined;
+          if (frame?.state !== 'running') return;
+          updateStandings();
+          lastStandingsUpdate = performance.now();
+        },
+        { timeout: 150 }
+      );
+    } else {
+      updateStandings();
+      lastStandingsUpdate = now;
+    }
   }
   setText(el('count'), scene.balls.length + '개의 구슬');
   setText(el('map-caption'), scene.stage.title);
@@ -296,7 +318,7 @@ function updateRaceUI(stateChanged: boolean, startingCrowd = false) {
     gameView.clientHeight === window.innerHeight
   ) {
     const height = view.canvas.getBoundingClientRect().height + panelReveal.getBoundingClientRect().height;
-    view.prepareJackpotLaunch(height);
+    view.prepareCrowdedLaunch(height);
   }
 }
 const pending = new Map<

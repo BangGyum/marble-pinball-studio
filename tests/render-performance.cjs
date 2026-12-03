@@ -53,6 +53,7 @@ const { RenderCache } = require('../src/render-cache.ts');
 const { drawMarbleLabel } = require('../src/marble-art.ts');
 const { drawEntities } = require('../src/draw.ts');
 const { drawRoundhouseArt } = require('../src/roundhouse-art.ts');
+const { roundhouse: roundhouseStage } = require('../src/data/roundhouse.ts');
 const { drawOrbitalArt } = require('../src/orbital-art.ts');
 const { orbitalLock } = require('../src/data/orbital-lock.ts');
 const { fractureCanyon } = require('../src/data/fracture-canyon.ts');
@@ -73,25 +74,50 @@ const { drawWind } = require('../src/wind-render.ts');
   const scene = { raceId: 'jackpot-field', stage, settings: {}, balls: [], entities, fixed };
   view.setScene(scene);
   const bounds = { left: 14, right: 34, top: 23, bottom: 48 };
-  const devices = view.drawJackpotField(scene, bounds, 36, 1);
+  const devices = view.drawCrowdedField(scene, bounds, 36, 1);
   const firstMoving = fixed.indexOf(false);
   assert.ok(firstMoving > 0);
   assert.equal(devices[0], view.entities[firstMoving], 'moving blades use the current live transform');
   calls.length = 0;
-  assert.equal(view.drawJackpotField(scene, { ...bounds, top: 24, bottom: 49 }, 36, 1), devices);
+  assert.equal(view.drawCrowdedField(scene, { ...bounds, top: 24, bottom: 49 }, 36, 1), devices);
   assert.deepEqual(
     calls.map(([name]) => name),
     ['drawImage'],
     'small camera movements reuse the static rails'
   );
-  assert.notEqual(view.drawJackpotField(scene, bounds, 40, 1), devices, 'zoom refreshes the artwork');
-  const previous = view.jackpotField;
+  assert.notEqual(view.drawCrowdedField(scene, bounds, 40, 1), devices, 'zoom refreshes the artwork');
+  const previous = view.crowdedField;
   setSceneTheme('beige');
-  view.drawJackpotField(scene, bounds, 40, 1);
-  assert.notEqual(view.jackpotField, previous, 'the field uses the new theme');
+  view.drawCrowdedField(scene, bounds, 40, 1);
+  assert.notEqual(view.crowdedField, previous, 'the field uses the new theme');
   setSceneTheme('dark');
-  assert.equal(view.drawJackpotField(scene, bounds, 40, 4), undefined, 'large viewports use live drawing');
+  assert.equal(view.drawCrowdedField(scene, bounds, 40, 4), undefined, 'large viewports use live drawing');
   console.log('PASS crowded jackpot caches static rails and keeps moving blades, zoom and theme live');
+}
+
+for (const builtin of [roundhouseStage, orbitalLock]) {
+  const view = new LanView(canvas);
+  const stage = { ...builtin };
+  const entities = stage.entities.map((e) => ({ ...e.position, angle: 0, shape: e.shape }));
+  const fixed = stage.entities.map((e) => e.type === 'static');
+  const scene = { raceId: stage.title, stage, settings: {}, balls: [], entities, fixed };
+  view.setScene(scene);
+  const bounds = { left: 10, right: 38, top: 0, bottom: 23 };
+  const devices = view.drawCrowdedField(scene, bounds, 36, 1);
+  const live = view.entities.filter((entry, i) => !fixed[i] && entry.shape.collisionLayer !== 2);
+  assert.ok(live.length > 0);
+  assert.deepEqual(
+    devices.filter((entry) => live.includes(entry)),
+    live
+  );
+  if (stage.exitBridge) assert.ok(devices.every((entry) => entry.shape.collisionLayer !== 2));
+  calls.length = 0;
+  assert.equal(view.drawCrowdedField(scene, { ...bounds, top: 1, bottom: 24 }, 36, 1), devices);
+  assert.deepEqual(
+    calls.map(([name]) => name),
+    ['drawImage']
+  );
+  console.log(`PASS ${stage.title} reuses the ground layer and keeps moving devices and the elevated deck live`);
 }
 
 {
@@ -1146,7 +1172,7 @@ console.log('PASS overloaded LAN spectator keeps every marble visible and preser
     positions: [],
   };
   view.push(ready);
-  view.prepareJackpotLaunch(800);
+  view.prepareCrowdedLaunch(800);
   calls.length = 0;
   view.draw(80);
   assert.deepEqual(
@@ -1233,14 +1259,14 @@ console.log('PASS overloaded LAN spectator keeps every marble visible and preser
   };
   view.push({ ...pack, state: 'ready', seq: 0 });
   view.draw(80);
-  const readyField = view.jackpotField;
+  const readyField = view.crowdedField;
   assert.ok(readyField, 'viewers prepare the race-scale jackpot layer while waiting');
   labels.length = 0;
   paints.length = 0;
   view.push(pack);
   calls.length = 0;
   view.draw(100);
-  assert.equal(view.jackpotField, readyField, 'launch reuses the prepared layer at the current camera');
+  assert.equal(view.crowdedField, readyField, 'launch reuses the prepared layer at the current camera');
   assert.equal(markerBatches.at(-1), true, 'the normal racing path batches dense minimap markers');
   assert.deepEqual(labels, [17], 'the jackpot launch reduces labels before overload is detected');
   assert.deepEqual(

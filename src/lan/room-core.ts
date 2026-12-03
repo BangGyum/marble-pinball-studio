@@ -179,6 +179,19 @@ export async function createRaceRoom(
       crowdedJackpot()
     );
   }
+  function paceCrowdedSpringFrames() {
+    const style = race.stage.art?.style;
+    return (
+      typeof document !== 'undefined' &&
+      !document.hidden &&
+      race.state === 'running' &&
+      speed === 1 &&
+      clients.size > 1 &&
+      !settings.stage &&
+      race.balls.length >= 256 &&
+      (style === 'roundhouse' || style === 'orbital-lock')
+    );
+  }
   function syncScene(entities: MapEntityState[]) {
     if (entities.length !== scene.entities.length) makeScene(entities);
   }
@@ -271,7 +284,9 @@ export async function createRaceRoom(
       if (!latestPositions || !ws.sendLatestFrame?.(data, timing)) send(ws, data);
     }
     // Leave room for browser scheduling jitter while the dense 1x pack is still moving together.
-    const interval = springRace ? 25 : denseCadence ? 40 : 50;
+    // A stroke gets its own pose after the first physics step. Avoid a second full
+    // fan-out on the same turn, then keep sending poses throughout the animation.
+    const interval = springRace ? (paceCrowdedSpringFrames() ? 1000 / 30 : 25) : denseCadence ? 40 : 50;
     nextSnapshotAt = snapshot.time + interval;
     return interval;
   }
@@ -520,7 +535,7 @@ export async function createRaceRoom(
   // Shorten the interval only in live races with interactive springs.
   function sendSnapshot() {
     const remaining = nextSnapshotAt - performance.now();
-    if (remaining > 0 && publishWithPhysics()) {
+    if (remaining > 0 && (publishWithPhysics() || paceCrowdedSpringFrames())) {
       snapshots = setTimeout(sendSnapshot, remaining);
       return;
     }

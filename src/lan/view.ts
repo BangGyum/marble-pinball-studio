@@ -78,7 +78,7 @@ export class LanView {
   balls: Ball[] = [];
   private scene?: Scene;
   private jackpotLaunchHeight?: number;
-  private jackpotField?: {
+  private crowdedField?: {
     canvas: OffscreenCanvas;
     bounds: ViewBounds;
     scale: number;
@@ -575,7 +575,7 @@ export class LanView {
     if (keepPlayback) this.springControls.rebindSelection(scene.entities);
     else this.springControls.reset();
     this.scene = scene;
-    this.jackpotField = undefined;
+    this.crowdedField = undefined;
     if (!keepPlayback) {
       this.stopFrameRecovery();
       this.playback.reset();
@@ -900,6 +900,11 @@ export class LanView {
     const target = selected ?? lastRacing ?? balls.find((ball) => ball.rank === balls.length);
     // Keep crowded rendering while the field is dense instead of switching all viewers at six seconds.
     const jackpot = scene.stage.art?.style === 'jackpot' && !scene.settings.stage;
+    const cacheField =
+      !scene.settings.stage &&
+      !scene.stage.waterZones &&
+      ['jackpot', 'roundhouse', 'orbital-lock'].includes(scene.stage.art?.style ?? '') &&
+      typeof OffscreenCanvas !== 'undefined';
     const crowdedJackpot = crowded && jackpot && balls.length >= 256;
     const reduceDetail =
       (hostCrowd || this.reduceCrowdDetail || crowdedJackpot) && this.state === 'running' && activeCount >= 128;
@@ -929,7 +934,7 @@ export class LanView {
     const cam = this.manual ?? this.camera;
     this.updateSpringView(cam, scale);
     const view = this.viewBounds(cam, scale);
-    if (jackpot && !this.canControl) this.prepareJackpotLaunch();
+    if (cacheField && !this.canControl) this.prepareCrowdedLaunch();
     const beforePositions = this.framePositions(before),
       afterPositions = this.framePositions(after),
       entities = this.entities;
@@ -946,11 +951,8 @@ export class LanView {
     ctx.save();
     ctx.translate(w * 0.56 - cam.x * scale, h * 0.43 - cam.y * scale);
     ctx.scale(scale, scale);
-    const jackpotDevices =
-      crowded && jackpot && typeof OffscreenCanvas !== 'undefined'
-        ? this.drawJackpotField(scene, view, scale, dpr)
-        : undefined;
-    if (!jackpotDevices) drawMapArt(ctx, scene.stage, scale, true, view);
+    const cachedDevices = crowded && cacheField ? this.drawCrowdedField(scene, view, scale, dpr) : undefined;
+    if (!cachedDevices) drawMapArt(ctx, scene.stage, scale, true, view);
     if (scene.stage.waterZones)
       drawWater(ctx, scene.stage.waterZones, scale, this.reducedMotion?.matches ? 0 : elapsed, view, balls);
     const plainPins = reduceDetail && !usesGlassRails(scene.stage) && !scene.stage.exitBridge && this.fixedPinPaths();
@@ -958,9 +960,7 @@ export class LanView {
       ctx,
       plainPins
         ? plainPins.remaining
-        : scene.stage.exitBridge
-          ? entities.filter((e) => e.shape.collisionLayer !== 2)
-          : (jackpotDevices ?? entities),
+        : (cachedDevices ?? (scene.stage.exitBridge ? entities.filter((e) => e.shape.collisionLayer !== 2) : entities)),
       scale,
       -1,
       crowded || reduceDetail ? false : scene.stage.bubbleMine ? 'rail-outline' : true,
@@ -1185,7 +1185,7 @@ export class LanView {
       );
     }
   }
-  prepareJackpotLaunch(height?: number) {
+  prepareCrowdedLaunch(height?: number) {
     if (
       !this.scene ||
       this.state !== 'ready' ||
@@ -1205,18 +1205,18 @@ export class LanView {
     // Prepare the fixed course and spring textures at the running scale and density.
     const scale = this.raceScale(height);
     const density = this.canvasDensity(true, this.canControl);
-    this.prepareJackpotField(this.scene, this.viewBounds(this.manual ?? this.camera, scale, height), scale, density);
+    this.prepareCrowdedField(this.scene, this.viewBounds(this.manual ?? this.camera, scale, height), scale, density);
     if (this.placedSprings.length) preparePlacedSpringStroke(scale * density);
   }
-  private prepareJackpotField(scene: Scene, view: ViewBounds, scale: number, density: number) {
-    // The five inlet/mixer walls precede the moving blades. Keep the same layering and pixel density.
+  private prepareCrowdedField(scene: Scene, view: ViewBounds, scale: number, density: number) {
+    // Cache the fixed prefix so the live devices and the elevated deck keep their original layering.
     const pixels = scale * density;
     const padX = (view.right - view.left) / 8,
       padY = (view.bottom - view.top) / 8;
     const width = Math.ceil((view.right - view.left + 2 * padX) * pixels);
     const height = Math.ceil((view.bottom - view.top + 2 * padY) * pixels);
     if (width * height > 4 * 1024 * 1024) return;
-    let field = this.jackpotField;
+    let field = this.crowdedField;
     const theme = getSceneTheme();
     if (
       !field ||
@@ -1241,13 +1241,15 @@ export class LanView {
       let count = 0;
       while (scene.fixed[count]) count++;
       drawMapArt(layer, scene.stage, scale, true, bounds);
-      drawEntities(layer, this.entities.slice(0, count), scale, -1, false, bounds, true);
-      field = this.jackpotField = { canvas, bounds, scale, density, theme, remaining: this.entities.slice(count) };
+      const ground = (entity: MapEntityState) => !scene.stage.exitBridge || entity.shape.collisionLayer !== 2;
+      drawEntities(layer, this.entities.slice(0, count).filter(ground), scale, -1, false, bounds, true);
+      const remaining = this.entities.slice(count).filter(ground);
+      field = this.crowdedField = { canvas, bounds, scale, density, theme, remaining };
     }
     return field;
   }
-  private drawJackpotField(scene: Scene, view: ViewBounds, scale: number, density: number) {
-    const field = this.prepareJackpotField(scene, view, scale, density);
+  private drawCrowdedField(scene: Scene, view: ViewBounds, scale: number, density: number) {
+    const field = this.prepareCrowdedField(scene, view, scale, density);
     if (!field) return;
     const pixels = scale * density;
     this.ctx.drawImage(
