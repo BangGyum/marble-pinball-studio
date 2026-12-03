@@ -654,12 +654,15 @@ export class LanView {
     this.state = frame.state;
     const now = performance.now();
     this.playback.push(frame, now);
+    if (frame.springLayout) this.setSpringLayout(frame.springLayout);
     if (advancing && this.visible && globalThis.document && !document.hidden) {
       this.lastPositionUpdate = now;
-      this.frameRecovery ??= setTimeout(
-        this.recoverFrame,
-        Math.max(0, this.lastAnimationFrame + FRAME_RECOVERY_DELAY - now)
-      );
+      const wait = this.lastAnimationFrame + FRAME_RECOVERY_DELAY - now;
+      if (!this.canControl && wait <= 0 && now - this.lastFrameDraw >= FRAME_RECOVERY_DELAY) {
+        // A fresh packet can arrive before an overdue animation callback or watchdog runs.
+        clearTimeout(this.frameRecovery);
+        this.recoverFrame();
+      } else this.frameRecovery ??= setTimeout(this.recoverFrame, Math.max(0, wait));
     }
   }
   private stopFrameRecovery() {

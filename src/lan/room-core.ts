@@ -95,8 +95,8 @@ export async function createRaceRoom(
   let springLayoutDirty = false;
   let springStrokePending = false;
   let springBroadcast: (() => void) | undefined;
-  let cancelJackpotWarmup: (() => void) | undefined;
-  let jackpotWarmed = false;
+  let cancelStartWarmup: (() => void) | undefined;
+  const warmedStarts = new Set<string>();
   function makeScene(entities = mapEntities()) {
     const fixed = new Set(
       (race.stage.entities ?? []).filter((e) => e.type === 'static' && (e.props.life ?? -1) <= 0).map((e) => e.shape)
@@ -115,7 +115,7 @@ export async function createRaceRoom(
     for (const ws of clients.keys()) send(ws, sceneMessage);
   }
   function prepare(preservePlacements = false) {
-    cancelJackpotWarmup?.();
+    cancelStartWarmup?.();
     raceId = randomUUID();
     accumulator = 0;
     boostOwner = null;
@@ -127,7 +127,7 @@ export async function createRaceRoom(
     guidesSentAt = -1;
     race.prepare(settings.stage ?? stages[settings.mapId], parseNames(settings.names), settings.dolphins);
     makeScene();
-    warmJackpotStart();
+    warmCrowdedStart();
   }
   function playbackRate() {
     return speed * (boostOwner && performance.now() < boostUntil ? 2 : 1) * race.finishSlowdown();
@@ -135,33 +135,38 @@ export async function createRaceRoom(
   function crowdedJackpot() {
     return race.balls.length >= 256 && !settings.stage && race.stage.art?.style === 'jackpot';
   }
-  function warmJackpotStart() {
-    const physics = race.physics;
+  function crowdedOrbitalLock() {
+    return race.balls.length >= 256 && !settings.stage && race.stage.art?.style === 'orbital-lock';
+  }
+  function warmCrowdedStart() {
+    const physics = race.physics,
+      style = race.stage.art?.style;
     if (
-      jackpotWarmed ||
+      !style ||
+      warmedStarts.has(style) ||
       typeof document === 'undefined' ||
       document.hidden ||
-      !crowdedJackpot() ||
+      (!crowdedJackpot() && !crowdedOrbitalLock()) ||
       !(physics instanceof Box2dPhysics)
     )
       return;
     let warmup: Box2dPhysics | undefined;
     let steps = 0;
     const step = () => {
-      if (document.hidden) return cancelJackpotWarmup?.();
+      if (document.hidden) return cancelStartWarmup?.();
       warmup ??= physics.createStartWarmup(race.stage, race.balls);
       warmup.step(STEP_SECONDS);
       if (++steps < 18) timer = setTimeout(step, 12);
       else {
-        jackpotWarmed = true;
-        cancelJackpotWarmup?.();
+        warmedStarts.add(style);
+        cancelStartWarmup?.();
       }
     };
     let timer = setTimeout(step, 32);
-    cancelJackpotWarmup = () => {
+    cancelStartWarmup = () => {
       clearTimeout(timer);
       warmup?.dispose();
-      cancelJackpotWarmup = undefined;
+      cancelStartWarmup = undefined;
     };
   }
   function publishWithPhysics() {
@@ -204,6 +209,7 @@ export async function createRaceRoom(
       angles: entities.map((e) => round(e.angle)),
       ...(positions.length ? { positions } : {}),
       winners: race.winners.map((b) => b.id),
+      ...(race.state === 'running' && activeSprings.size ? { springLayout: springLayout() } : {}),
     };
   }
   function advance() {
@@ -239,7 +245,7 @@ export async function createRaceRoom(
       hasSprings = entities.some((e) => e.shape.type === 'box' && e.shape.spring);
     const latestPositions =
       snapshot.state === 'running' &&
-      race.stage.art?.style === 'jackpot' &&
+      ['jackpot', 'roundhouse', 'orbital-lock'].includes(race.stage.art?.style ?? '') &&
       !entities.some(({ shape }) => shape.type === 'circle' && shape.launcher);
     const springRace = race.state === 'running' && (hasSprings || activeSprings.size > 0);
     const denseCadence = publishWithPhysics() && !springRace;
@@ -261,7 +267,7 @@ export async function createRaceRoom(
         data = common + ',' + key.slice(1);
         frames.set(key, data);
       }
-      // Jackpot positions are full snapshots. Initial sync and non-running states stay reliable.
+      // These positions are full snapshots. Initial sync and non-running states stay reliable.
       if (!latestPositions || !ws.sendLatestFrame?.(data, timing)) send(ws, data);
     }
     // Leave room for browser scheduling jitter while the dense 1x pack is still moving together.
@@ -380,7 +386,7 @@ export async function createRaceRoom(
       } else prepare(msg.shuffle === true && sameReadyMap);
     } else if (msg.type === 'start') {
       requireThat(race.state === 'ready', '다시 준비한 뒤 시작해 주세요.');
-      cancelJackpotWarmup?.();
+      cancelStartWarmup?.();
       race.startRace(winningRange(settings.order, race.balls.length, settings.picks), settings.order);
       accumulator = 0;
       if (typeof document !== 'undefined' && !document.hidden && speed === 1 && crowdedJackpot()) {
@@ -483,7 +489,12 @@ export async function createRaceRoom(
     // has spare turns to catch up without running several 60Hz steps ahead of an incoming press.
     const shareTurn =
       typeof document !== 'undefined' && !document.hidden && rate === 1 && clients.size > 1 && personalSprings.size > 0;
-    const launchTurn = shareTurn && race.elapsed < 8 && crowdedJackpot();
+    const launchTurn =
+      shareTurn &&
+      race.elapsed < 8 &&
+      (crowdedJackpot() ||
+        crowdedOrbitalLock() ||
+        (race.balls.length >= 256 && !settings.stage && race.stage.art?.style === 'roundhouse'));
     const stepLimit =
       shareTurn && (launchTurn || accumulator < 3 * STEP_SECONDS) ? 1 : Math.max(6, Math.ceil(rate * 2));
     accumulator += delta * rate;
@@ -523,7 +534,7 @@ export async function createRaceRoom(
     disconnect,
     receive,
     close() {
-      cancelJackpotWarmup?.();
+      cancelStartWarmup?.();
       springBroadcast?.();
       clearInterval(timer);
       clearTimeout(snapshots);

@@ -7,6 +7,7 @@ export const yards = [
   { x: 24, y: 28, spin: -0.8, color: '#65efcf' },
   { x: 24, y: 72, spin: 0.9, color: '#ffc268' },
 ];
+const lowerOutletAngle = 60;
 const entities: MapEntity[] = [];
 const edge = (points: [number, number][], depth = 0.6) => {
   const e = wall(points, depth);
@@ -14,8 +15,9 @@ const edge = (points: [number, number][], depth = 0.6) => {
   entities.push(e);
 };
 for (const yard of yards) {
-  edge(arc(24, yard.y, 18, -77, 83));
-  edge(arc(24, yard.y, 18, 97, 257));
+  const outletAngle = yard.y === 28 ? 83 : lowerOutletAngle;
+  edge(arc(24, yard.y, 18, -77, outletAngle));
+  edge(arc(24, yard.y, 18, 180 - outletAngle, 257));
   entities.push({
     position: { x: 24, y: yard.y },
     type: 'static',
@@ -59,7 +61,15 @@ const topX = 18 * Math.cos((77 * Math.PI) / 180),
   topY = 18 * Math.sin((77 * Math.PI) / 180);
 const bottomX = 18 * Math.cos((83 * Math.PI) / 180),
   bottomY = 18 * Math.sin((83 * Math.PI) / 180);
-for (const sign of [-1, 1]) {
+const lowerOutletX = 18 * Math.cos((lowerOutletAngle * Math.PI) / 180),
+  lowerOutletY = 72 + 18 * Math.sin((lowerOutletAngle * Math.PI) / 180);
+// Sloped rails let marbles leave the train's sweep before the finish chute narrows.
+const lowerOutletRails = [-1, 1].map((side): [number, number][] => [
+  [24 + side * lowerOutletX, lowerOutletY],
+  [24 + side * bottomX, 92],
+  [24 + side * bottomX, 104],
+]);
+for (const [i, sign] of [-1, 1].entries()) {
   edge(
     [
       [24 + sign * 4, -30],
@@ -76,13 +86,7 @@ for (const sign of [-1, 1]) {
     ],
     sign * 0.6
   );
-  edge(
-    [
-      [24 + sign * bottomX, 72 + bottomY],
-      [24 + sign * bottomX, 104],
-    ],
-    sign * 0.6
-  );
+  edge(lowerOutletRails[i], sign * 0.6);
 }
 export const roundhouse: StageDef = {
   title: '회전 차고지',
@@ -91,7 +95,7 @@ export const roundhouse: StageDef = {
   goalY: 100,
   zoomY: 95,
   randomizeStart: true,
-  art: { style: 'roundhouse', contours: [] },
+  art: { style: 'roundhouse', contours: [[...lowerOutletRails[0], ...lowerOutletRails[1].slice().reverse()]] },
   entities,
   windZones: yards.map((yard) => ({
     type: 'vortex',

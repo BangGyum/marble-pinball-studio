@@ -84,6 +84,8 @@ export type Frame = {
   // Per-recipient real-time cooldown remaining in milliseconds, and physical return lock.
   springs?: [index: number, remainingMs: number, busy: boolean][];
   personalSpring?: { state: 'available' | 'placed' | 'used'; id?: string };
+  // Confirm active strokes with positions as well as the immediate event channel.
+  springLayout?: SpringLayout;
   // Remaining marbles were trapped and ranked by depth.
   stalled?: boolean;
 };

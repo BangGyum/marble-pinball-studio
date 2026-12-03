@@ -115,6 +115,8 @@ export class Box2dPhysics implements IPhysics {
   private reinforcedWalls?: WallGuard;
   private collisionSubsteps = 4;
   private limitDenseMarbleCcd = false;
+  private densePositionIterations = 4;
+  private denseMarbleCcdY = Infinity;
   private deleteCandidates: Box2D.b2Body[] = [];
   // Moving obstacle poses (x, angle) before the latest step, for drawing between steps.
   private previousPoses = new Float64Array(0);
@@ -175,6 +177,8 @@ export class Box2dPhysics implements IPhysics {
     this.reinforcedWalls = undefined;
     this.collisionSubsteps = 4;
     this.limitDenseMarbleCcd = false;
+    this.densePositionIterations = 4;
+    this.denseMarbleCcdY = Infinity;
     this.bridgeBodies.clear();
     for (const entity of this.entities) this.world.DestroyBody(entity.body);
     for (const body of this.deleteCandidates) this.world.DestroyBody(body);
@@ -232,7 +236,13 @@ export class Box2dPhysics implements IPhysics {
     const hasMovingDevices = stage.entities?.some((e) => e.type === 'kinematic');
     this.collisionSubsteps = backed.length && (needsFineSteps || hasMovingDevices) ? 16 : 4;
     this.reinforcedWalls = !needsFineSteps && backed.length ? new WallGuard({ ...stage, entities: backed }) : undefined;
-    this.limitDenseMarbleCcd = stage.art?.style === 'jackpot';
+    this.limitDenseMarbleCcd =
+      stage.art?.style === 'jackpot' ||
+      (hasMovingDevices === true && ['roundhouse', 'orbital-lock'].includes(stage.art?.style ?? ''));
+    // Compound train contacts need more positional convergence with fewer marble-pair sweeps.
+    this.densePositionIterations = stage.art?.style === 'roundhouse' && hasMovingDevices ? 12 : 4;
+    // Retain pair sweeps in the lower course after the crowded upper basin.
+    this.denseMarbleCcdY = stage.art?.style === 'roundhouse' && hasMovingDevices ? 50 : Infinity;
     this.createEntities(
       (stage.entities ?? []).map((entity) =>
         this.randomizeStart &&
@@ -1160,13 +1170,15 @@ export class Box2dPhysics implements IPhysics {
       if (limitMarbleCcd) {
         // Box2D sweeps against fixed and kinematic geometry regardless of the bullet flag.
         // For marble pairs, keep the sweep when either marble could move over half a radius per substep.
-        for (const body of bodies) {
+        for (let marble = 0; marble < bodies.length; marble++) {
+          const body = bodies[marble];
           const { x, y } = body.GetLinearVelocity();
-          const fast = x * x + y * y > bulletSpeedSquared;
+          const fast =
+            this.sweepPositions[marble * 2 + 1] >= this.denseMarbleCcdY || x * x + y * y > bulletSpeedSquared;
           if (body.IsBullet() !== fast) body.SetBullet(fast);
         }
       }
-      this.world.Step(dt, 8, substeps === 4 ? 4 : 8);
+      this.world.Step(dt, 8, substeps === 4 ? this.densePositionIterations : 8);
       if (guard) this.guardMapCrossings();
       // Check reinforced rails at each solver step so a rotor cannot push a marble through between ticks.
       if (reinforced) this.guardReinforcedWalls(reinforced);

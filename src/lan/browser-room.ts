@@ -192,7 +192,8 @@ function sendFrame(channel: RTCDataChannel, data: string) {
 }
 
 function attachFrameSender(peer: RTCPeerConnection, socket: BrowserRoomSocket) {
-  const frames = peer.createDataChannel(frameLane, { ordered: false, maxRetransmits: 0 });
+  // A newer snapshot supersedes this one at the regular 50ms broadcast cadence.
+  const frames = peer.createDataChannel(frameLane, { ordered: false, maxPacketLifeTime: 50 });
   frames.onclose = () => pendingFrames.delete(frames);
   socket.sendLatestFrame = (data, timing) => {
     if (frames.readyState !== 'open' || data.length > Math.min(maxFrameLength, peer.sctp?.maxMessageSize ?? 0))
@@ -218,7 +219,7 @@ function fromChannel(
 ): BrowserRoomSocket {
   let pieces: string[] = [];
   let length = 0;
-  let orderedLayout: string;
+  let orderedSpring: string;
   let layoutTimer: ReturnType<typeof setTimeout> | undefined;
   // An ordinary LAN scene may exceed the per-message SCTP limit.
   const chunkSize = 12_000;
@@ -232,19 +233,17 @@ function fromChannel(
         ) {
           try {
             lane.channel.send('1' + data);
-            if (lane.host) {
-              // First send the urgent layouts to every peer. Keep a reliable ordered copy for scene changes.
-              orderedLayout = data;
-              layoutTimer ??= setTimeout(() => {
-                layoutTimer = undefined;
-                if (channel.readyState !== 'open') return;
-                try {
-                  channel.send('1' + orderedLayout);
-                } catch {
-                  socket.close();
-                }
-              }, 16);
-            }
+            // Preserve the same request ID so an alternate copy cannot launch a second stroke.
+            orderedSpring = data;
+            layoutTimer ??= setTimeout(() => {
+              layoutTimer = undefined;
+              if (channel.readyState !== 'open') return;
+              try {
+                channel.send('1' + orderedSpring);
+              } catch {
+                socket.close();
+              }
+            }, 16);
             return;
           } catch {
             lane.channel.close();

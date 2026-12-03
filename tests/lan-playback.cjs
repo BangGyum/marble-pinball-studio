@@ -91,9 +91,35 @@ const quantile = (values, q) => [...values].sort((a, b) => a - b)[Math.floor((va
   assert.equal(timers.size, 0, 'closing the room cancels the ordered copy');
   console.log('PASS immediate spring layout and coalesced scene-ordered fallback');
 
+  const viewerOrdered = lane(),
+    viewerUrgent = lane();
+  const viewerSocket = connect(viewerOrdered, { close() {} }, { channel: viewerUrgent, host: false });
+  const strokeRequest = JSON.stringify({ type: 'use-spring', requestId: 'one-stroke', raceId: 'race' });
+  viewerSocket.open();
+  viewerSocket.send(strokeRequest);
+  assert.deepEqual(viewerUrgent.messages, ['1' + strokeRequest]);
+  assert.equal(timers.size, 1, 'a delayed urgent request has a reliable alternate copy');
+  const [retryStroke] = timers.values();
+  timers.delete(retryStroke);
+  retryStroke();
+  assert.deepEqual(viewerOrdered.messages, ['1' + strokeRequest], 'both copies retain the same idempotency key');
+  viewerSocket.close();
+  console.log('PASS urgent spring input and reliable same-request fallback');
+
   const positions = { ...lane(), bufferedAmount: 0 };
   const observer = {};
-  attachFrameSender({ createDataChannel: () => positions, sctp: { maxMessageSize: 16000 } }, observer);
+  attachFrameSender(
+    {
+      createDataChannel: (_name, options) => {
+        assert.equal(options.ordered, false);
+        assert.equal(options.maxPacketLifeTime, 50);
+        assert.equal(options.maxRetransmits, undefined, 'lifetime and retransmit limits cannot be combined');
+        return positions;
+      },
+      sctp: { maxMessageSize: 16000 },
+    },
+    observer
+  );
   observer.sendLatestFrame('superseded', 'queued');
   assert.equal(pendingFrames.get(positions), 'superseded');
   assert.equal(observer.sendLatestFrame('fresh', 'now'), true);
@@ -464,6 +490,78 @@ assert.equal(sequenced.placedSprings.length, 0, 'an early or delayed layout from
 sequenced.setSpringLayout({ type: 'spring-layout', raceId: 'next-layout-race', springs: [peerSpring], seq: 1 });
 assert.deepEqual(sequenced.placedSprings, [peerSpring]);
 console.log('PASS independent spring and scene streams keep the latest layout for the current race');
+
+const snapshotObserver = new LanView(canvas);
+snapshotObserver.setScene(scene);
+snapshotObserver.push(frame(0, 1, 'running', 0));
+snapshotObserver.setSpringLayout({ type: 'spring-layout', raceId: scene.raceId, springs: [peerSpring], seq: 10 });
+let snapshotStrokes = 0;
+snapshotObserver.draw = () => snapshotStrokes++;
+snapshotObserver.push({ ...frame(0.1, 2, 'running', 100), springLayout: { ...firedLayout, seq: 11 } });
+assert.equal(snapshotStrokes, 1, 'a position snapshot displays the stroke even when its event message is delayed');
+snapshotObserver.push({ ...frame(0.2, 3, 'running', 200), springLayout: { ...firedLayout, seq: 11 } });
+snapshotObserver.push({
+  ...frame(0.3, 4, 'running', 300),
+  springLayout: { type: 'spring-layout', raceId: scene.raceId, springs: [peerSpring], seq: 10 },
+});
+assert.equal(snapshotStrokes, 1, 'repeated snapshots and older events cannot restart the visual stroke');
+assert.equal(snapshotObserver.placedSprings[0].activatedAt, 0.1);
+console.log('PASS snapshot spring confirmation survives delayed events without rearming or duplicate animation');
+
+{
+  const saved = {
+    document: global.document,
+    requestAnimationFrame: global.requestAnimationFrame,
+    setTimeout: global.setTimeout,
+    clearTimeout: global.clearTimeout,
+    now: performance.now,
+  };
+  let time = 100,
+    raf;
+  const timers = new Map();
+  global.document = { hidden: false };
+  global.requestAnimationFrame = (callback) => (raf = callback);
+  global.setTimeout = (callback) => {
+    const timer = Symbol();
+    timers.set(timer, callback);
+    return timer;
+  };
+  global.clearTimeout = (timer) => timers.delete(timer);
+  performance.now = () => time;
+  try {
+    const viewer = new LanView(canvas);
+    const draws = [];
+    viewer.draw = (now) => draws.push({ now, elapsed: viewer.playback.sample(now).elapsed });
+    viewer.setScene(scene);
+    viewer.push(frame(0, 1));
+    raf(time);
+    time = 135;
+    viewer.push(frame(1 / 30, 2));
+    assert.equal(draws.length, 1, 'a recent animation frame needs no extra paint');
+    time = 177;
+    // Neither the compositor callback nor the watchdog timer has had a turn.
+    viewer.push(frame(2 / 30, 3));
+    assert.equal(draws.length, 2, 'a fresh pose recovers an overdue viewer during the message turn');
+    assert.ok(draws[1].elapsed > draws[0].elapsed, 'the recovery moves the pose forward');
+    assert.equal(timers.size, 1, 'the old watchdog is replaced once');
+    time = 180;
+    viewer.push(frame(3 / 30, 4));
+    assert.equal(draws.length, 2, 'a burst of poses does not trigger repeated recovery paints');
+    time = 260;
+    document.hidden = true;
+    viewer.push(frame(4 / 30, 5));
+    assert.equal(draws.length, 2, 'a hidden viewer does not recover a frame');
+    viewer.push(frame(4 / 30, 6, 'paused'));
+    assert.equal(timers.size, 0, 'pausing cancels the watchdog');
+    console.log('PASS fresh position recovery during delayed viewer callbacks, burst and pause');
+  } finally {
+    global.document = saved.document;
+    global.requestAnimationFrame = saved.requestAnimationFrame;
+    global.setTimeout = saved.setTimeout;
+    global.clearTimeout = saved.clearTimeout;
+    performance.now = saved.now;
+  }
+}
 
 const strokeView = new LanView(canvas);
 strokeView.setScene(scene);

@@ -77,7 +77,14 @@ export function drawRoundhouseArt(ctx: Ctx, stage: StageDef, view?: ViewBounds) 
   ctx.fillStyle = sceneColor('#172724');
   ctx.fillRect(20, -3, 8, 15);
   ctx.fillRect(21.8, 44, 4.4, 12);
-  ctx.fillRect(21.8, 88, 4.4, 15);
+  const outlet = stage.art?.contours[0];
+  if (outlet?.length) {
+    ctx.beginPath();
+    ctx.moveTo(...outlet[0]);
+    for (let i = 1; i < outlet.length; i++) ctx.lineTo(...outlet[i]);
+    ctx.closePath();
+    ctx.fill();
+  } else ctx.fillRect(21.8, 88, 4.4, 15);
   for (const [index, yard] of yards.entries()) {
     const { x, y, color } = yard;
     const [inner, outer] = railRadii(stage, y);
@@ -137,10 +144,11 @@ export function drawRoundhouseArt(ctx: Ctx, stage: StageDef, view?: ViewBounds) 
     ctx.font = 'bold 3px system-ui';
     ctx.fillText(index ? '↷' : '↶', x, y + 4.4);
     // Signals mark the actual outlet rather than a decorative dead end.
+    const signalY = index === 1 ? (outlet?.[1]?.[1] ?? y + 18) : y + 18;
     for (const side of [-1, 1]) {
       ctx.fillStyle = sceneColor('#566460');
-      ctx.fillRect(x + side * 3 - 0.12, y + 18, 0.24, 2);
-      circle(ctx, x + side * 3, y + 18, 0.3);
+      ctx.fillRect(x + side * 3 - 0.12, signalY, 0.24, 2);
+      circle(ctx, x + side * 3, signalY, 0.3);
       ctx.fillStyle = sceneColor(color);
       ctx.fill();
     }

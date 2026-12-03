@@ -13,6 +13,13 @@ const { Race } = require('../src/race.ts');
 const { roundhouse: stage } = require('../src/data/roundhouse.ts');
 const { railRadius, railGauge, trainCars } = require('../src/data/roundhouse-train.ts');
 const { validateStage, saveMaps, readSavedMaps } = require('../src/model.ts');
+const [outletLip, outletThroat] = stage.art.contours[0];
+const lowerChuteContains = (ball) => {
+  if (ball.y < outletLip[1]) return false;
+  const t = Math.min(1, (ball.y - outletLip[1]) / (outletThroat[1] - outletLip[1]));
+  const left = outletLip[0] + (outletThroat[0] - outletLip[0]) * t;
+  return ball.x >= left - 0.1 && ball.x <= 48 - left + 0.1;
+};
 (async () => {
   assert.deepEqual(validateStage(stage), stage);
   assert.deepEqual(
@@ -127,10 +134,15 @@ const { validateStage, saveMaps, readSavedMaps } = require('../src/model.ts');
               if (
                 ball.x < 5.5 ||
                 ball.x > 42.5 ||
+                (ball.y >= 90 && !lowerChuteContains(ball)) ||
                 [28, 72].some((y) => {
                   const distance = Math.hypot(ball.x - 24, ball.y - y);
                   return (
-                    distance < 10.7 || (Math.abs(ball.y - y) < 18 && Math.abs(ball.x - 24) > 4.1 && distance > 18.1)
+                    distance < 10.7 ||
+                    (Math.abs(ball.y - y) < 18 &&
+                      Math.abs(ball.x - 24) > 4.1 &&
+                      distance > 18.1 &&
+                      !(y === 72 && lowerChuteContains(ball)))
                   );
                 })
               ) {
@@ -188,8 +200,10 @@ const { validateStage, saveMaps, readSavedMaps } = require('../src/model.ts');
             hitCount >= measured.length * 20 * 0.5,
             'at least half of marbles meet each train across the fixed seeds'
           );
+          // The lower exit ramp lets marbles leave the outer wall before the train sweeps it again.
+          const outerHitRate = yard === 0 ? 0.4 : 1 / 3;
           assert.ok(
-            measured.reduce((sum, r) => sum + r.outerHits[yard], 0) >= measured.length * 20 * 0.4,
+            measured.reduce((sum, r) => sum + r.outerHits[yard], 0) >= measured.length * 20 * outerHitRate,
             'each train reaches marbles travelling along the outer wall'
           );
         }

@@ -39,14 +39,76 @@ const stage = (entities) => validateStage({ title: 'Physics regression', goalY: 
   const physics = new Box2dPhysics();
   await physics.init();
   try {
+    const { roundhouse } = require('../src/data/roundhouse.ts');
+    const { orbitalLock } = require('../src/data/orbital-lock.ts');
+    for (const map of [roundhouse, orbitalLock]) {
+      physics.createStage(map);
+      for (let id = 0; id < 300; id++) physics.createMarble(id, 12 + (id % 10) * 0.61, -5 - Math.floor(id / 10) * 0.62);
+      physics.start();
+      physics.step(1 / 60);
+      assert.equal(physics.marbleMap[0].IsBullet(), false, `${map.title}: slow dense marbles avoid pairwise CCD`);
+      physics.placeMarble(0, 24, -25);
+      physics.setMarbleVelocity(0, 80, 0);
+      const worldStep = physics.world.Step;
+      let fastSweep;
+      physics.world.Step = (...args) => {
+        fastSweep ??= physics.marbleMap[0].IsBullet();
+        return worldStep.apply(physics.world, args);
+      };
+      try {
+        physics.step(1 / 60);
+        assert.equal(fastSweep, true, `${map.title}: fast marbles retain CCD before collision resolution`);
+      } finally {
+        physics.world.Step = worldStep;
+      }
+      physics.placeMarble(0, 24, -25);
+      for (let id = 63; id < 300; id++) physics.removeMarble(id);
+      physics.step(1 / 60);
+      assert.equal(
+        physics.marbleMap[0].IsBullet(),
+        false,
+        `${map.title}: thinning the field preserves its collision mode`
+      );
+      for (let frame = 0; frame < 121; frame++) physics.step(1 / 60);
+      assert.equal(
+        physics.marbleMap[0].IsBullet(),
+        false,
+        `${map.title}: the dense inlet retains its optimized mode as the race advances`
+      );
+      if (map === roundhouse) {
+        physics.placeMarble(0, 24, 51);
+        physics.step(1 / 60);
+        assert.equal(physics.marbleMap[0].IsBullet(), true, 'the lower train yard retains continuous pair contacts');
+      }
+      physics.clearMarbles();
+      physics.clear();
+
+      physics.createStage(map);
+      physics.createMarble(0, 12, -5);
+      physics.start();
+      physics.step(1 / 60);
+      assert.equal(physics.marbleMap[0].IsBullet(), true, `${map.title}: the small-field solver retains CCD`);
+      physics.clearMarbles();
+      physics.clear();
+
+      physics.createStage({ ...map, entities: map.entities.filter((entity) => entity.type === 'static') });
+      physics.createMarble(0, 12, -5);
+      physics.start();
+      physics.step(1 / 60);
+      assert.equal(physics.marbleMap[0].IsBullet(), true, `${map.title}: an edited static small map retains CCD`);
+      physics.clearMarbles();
+      physics.clear();
+    }
+    console.log('PASS roundhouse and orbital dense slow/fast CCD and small-field collision protection');
+
     const { neonJackpot } = require('../src/data/neon-jackpot.ts');
-    const spawn = Array.from({ length: 300 }, (_, id) => ({
-      id,
-      x: 10.1 + (neonJackpot.spawnX - 12.85) + (id % 10) * 0.61,
-      y: 5 - Math.floor(id / 10) * 0.62,
-    }));
     const originalRandom = Math.random;
-    const firstJackpotSecond = async (warmed) => {
+    const crowdedLaunch = async (map, warmed) => {
+      const spawn = Array.from({ length: 300 }, (_, id) => ({
+        id,
+        x: 10.1 + (map.spawnX - 12.85) + (id % 10) * 0.61,
+        y: 5 - Math.floor(id / 10) * 0.62,
+      }));
       const physics = new Box2dPhysics();
       await physics.init();
       let seed = 42;
@@ -55,11 +117,11 @@ const stage = (entities) => validateStage({ title: 'Physics regression', goalY: 
         return seed / 2 ** 32;
       };
       try {
-        physics.createStage(neonJackpot);
+        physics.createStage(map);
         for (const { id, x, y } of spawn) physics.createMarble(id, x, y);
         if (warmed) {
           const before = seed;
-          const warmup = physics.createStartWarmup(neonJackpot, spawn);
+          const warmup = physics.createStartWarmup(map, spawn);
           try {
             for (let i = 0; i < 18; i++) warmup.step(1 / 60);
           } finally {
@@ -73,14 +135,27 @@ const stage = (entities) => validateStage({ title: 'Physics regression', goalY: 
           );
         }
         physics.start();
-        for (let i = 0; i < 60; i++) physics.step(1 / 60);
+        const { personalSpringEntity } = require('../src/personal-spring.ts');
+        const spring = personalSpringEntity(map, { x: map.spawnX, y: 8.5, direction: -Math.PI / 2 });
+        for (let i = 0; i < 180; i++) {
+          if (i === 48) {
+            physics.createEntities([spring]);
+            assert.equal(
+              physics.activateSpring(physics.getEntities().findIndex((e) => e.shape === spring.shape)),
+              true
+            );
+          }
+          if (i === 87) physics.removeSpring(spring.shape);
+          physics.step(1 / 60);
+        }
         return spawn.map(({ id }) => ({ ...physics.getMarblePosition(id) }));
       } finally {
         Math.random = originalRandom;
         physics.dispose();
       }
     };
-    assert.deepEqual(await firstJackpotSecond(true), await firstJackpotSecond(false));
+    for (const map of [neonJackpot, orbitalLock])
+      assert.deepEqual(await crowdedLaunch(map, true), await crowdedLaunch(map, false), map.title);
     console.log('PASS isolated 300-marble warmup preserves ready bodies, random sequence and launch physics');
 
     for (const [substeps, speed] of [

@@ -45,6 +45,180 @@ const code = ts.transpileModule(
 ).outputText;
 
 (async () => {
+  {
+    const core = ts.createSourceFile(
+      'room-core.ts',
+      fs.readFileSync('src/lan/room-core.ts', 'utf8'),
+      ts.ScriptTarget.ES2022
+    );
+    const timer = findNode(
+      core,
+      (node) =>
+        ts.isCallExpression(node) && node.expression.getText(core) === 'setInterval' && node.arguments[1]?.text === '8'
+    );
+    const predicates = ['crowdedJackpot', 'crowdedOrbitalLock'].map((name) =>
+      findNode(core, (node) => ts.isFunctionDeclaration(node) && node.name?.text === name).getText(core)
+    );
+    const tick = ts.transpileModule([...predicates, `const tick = ${timer.arguments[0].getText(core)};`].join('\n'), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    for (const [style, count, rate, expected] of [
+      ['roundhouse', 300, 1, 1],
+      ['orbital-lock', 300, 1, 1],
+      ['jackpot', 300, 1, 1],
+      ['pipeline', 300, 1, 4],
+      ['roundhouse', 100, 1, 4],
+      ['orbital-lock', 300, 2, 4],
+    ]) {
+      const context = vm.createContext({
+        STEP_SECONDS: 1 / 60,
+        race: { state: 'running', elapsed: 0, balls: Array(count), stage: { art: { style } } },
+        settings: {},
+        document: { hidden: false },
+        performance: { now: () => 0 },
+        simulationNow: () => 1000,
+        lastTick: 1000,
+        accumulator: 4.5 / 60,
+        clients: new Map([
+          [1, {}],
+          [2, {}],
+        ]),
+        personalSprings: new Map([[1, {}]]),
+        playbackRate: () => rate,
+        publishWithPhysics: () => false,
+        broadcast() {},
+        calls: 0,
+      });
+      vm.runInContext(`${tick}\nfunction advance() { calls++; race.elapsed += STEP_SECONDS; }\ntick();`, context);
+      assert.equal(
+        context.calls,
+        expected,
+        `${style}/${count}/${rate}x: startup catch-up yields to rendering and input`
+      );
+    }
+    console.log('PASS crowded rotating-course launch yields after one step without changing small races or 2x');
+  }
+  {
+    const { createRaceRoom } = require('../.lan-build/lan/room-core.js');
+    const room = await createRaceRoom(() => 0);
+    const messages = [],
+      latest = [],
+      fallback = [];
+    const session = { role: 'host', name: '방장', results: new Map() };
+    const peer = {
+      readyState: 1,
+      bufferedAmount: 0,
+      send: (data) => messages.push(JSON.parse(data)),
+      sendLatestFrame: (data, timing) => {
+        latest.push({ frame: JSON.parse(data), timing });
+        return true;
+      },
+      terminate() {},
+      close() {},
+    };
+    const legacy = { ...peer, send: (data) => fallback.push(JSON.parse(data)), sendLatestFrame: () => false };
+    let request = 0;
+    room.connect(peer, session);
+    room.connect(legacy, { role: 'viewer', name: '참가자', results: new Map() });
+    const command = (input) => {
+      room.receive(
+        peer,
+        JSON.stringify({
+          ...input,
+          raceId: messages.findLast((m) => m.type === 'scene').raceId,
+          requestId: String(++request),
+        })
+      );
+      assert.equal(messages.findLast((m) => m.type === 'result').ok, true);
+    };
+    try {
+      for (const [style, fast] of [
+        ['roundhouse', true],
+        ['orbital-lock', true],
+        ['jackpot', true],
+        ['네온 파이프라인', false],
+      ]) {
+        const mapId = stages.findIndex((stage) => stage.art?.style === style || stage.title === style);
+        assert.ok(mapId >= 0, style);
+        command({ type: 'configure', settings: { names: '가,나,다', mapId, order: 'desc', picks: 1 } });
+        assert.equal(messages.at(-1).state, 'ready');
+        const before = latest.length;
+        command({ type: 'start' });
+        room.advance();
+        room.advance();
+        command({ type: 'speed', value: 1 });
+        assert.equal(
+          latest.length > before,
+          fast,
+          `${style}: only supported full snapshots use the latest-position lane`
+        );
+        const frame = fast ? latest.at(-1).frame : messages.at(-1);
+        assert.equal(frame.balls.length, 3);
+        assert.equal(frame.state, 'running');
+        assert.deepEqual(frame, fallback.at(-1), 'an unavailable fast lane falls back to the complete reliable frame');
+        if (fast) assert.equal(latest.at(-1).timing, 'queued');
+        const joined = [];
+        const newcomer = {
+          ...peer,
+          send: (data) => joined.push(JSON.parse(data)),
+          sendLatestFrame: () => assert.fail('late join must be reliable'),
+        };
+        room.connect(newcomer, { role: 'viewer', name: '늦은 입장', results: new Map() });
+        assert.equal(joined[0].type, 'scene');
+        assert.equal(joined.find((m) => m.type === 'frame').balls.length, 3);
+        room.disconnect(newcomer);
+        const beforePause = latest.length;
+        command({ type: 'pause' });
+        assert.equal(latest.length, beforePause, 'paused states remain on the reliable lane');
+        assert.equal(messages.at(-1).state, 'paused');
+        command({ type: 'reset' });
+      }
+      console.log(
+        'PASS two-map latest positions, full-state fallback, reliable late joins, pause, reset and map transitions'
+      );
+      command({
+        type: 'configure',
+        settings: {
+          names: '가,나,다',
+          mapId: stages.findIndex((stage) => stage.art?.style === 'orbital-lock'),
+          order: 'desc',
+          picks: 1,
+        },
+      });
+      command({ type: 'place-spring', x: 32, y: 8.5, direction: -Math.PI / 2 });
+      command({ type: 'start' });
+      command({ type: 'use-spring' });
+      const strokeId = messages.findLast((m) => m.type === 'result').requestId;
+      room.receive(
+        peer,
+        JSON.stringify({
+          type: 'use-spring',
+          requestId: strokeId,
+          raceId: messages.findLast((m) => m.type === 'scene').raceId,
+        })
+      );
+      assert.equal(
+        room.race.physics.getEntities().filter((e) => e.shape.type === 'box' && e.shape.spring?.personal).length,
+        1
+      );
+      command({ type: 'speed', value: 1 });
+      const confirmed = latest.at(-1).frame.springLayout;
+      assert.equal(confirmed.springs.length, 1);
+      assert.equal(confirmed.springs[0].activatedAt, 0);
+      command({ type: 'speed', value: 1 });
+      assert.ok(latest.at(-1).frame.springLayout.seq > confirmed.seq);
+      assert.deepEqual(latest.at(-1).frame.springLayout.springs, confirmed.springs);
+      command({ type: 'pause' });
+      assert.equal(messages.at(-1).springLayout, undefined, 'paused snapshots do not force repeated spring redraws');
+      command({ type: 'pause' });
+      for (let i = 0; i < 48; i++) room.advance();
+      command({ type: 'speed', value: 1 });
+      assert.equal(latest.at(-1).frame.springLayout, undefined, 'expired strokes add no recurring snapshot payload');
+      console.log('PASS same-ID input retries create one physical spring and snapshots repeat only its active state');
+    } finally {
+      room.close();
+    }
+  }
   const now = performance.now();
   const app = await createLanServer({ port: 0, host: '127.0.0.1', simulationNow: () => now });
   let socket,
