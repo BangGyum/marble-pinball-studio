@@ -352,6 +352,27 @@ const ctx = Object.fromEntries(
 ctx.createRadialGradient = () => ({ addColorStop: noop });
 ctx.createLinearGradient = () => ({ addColorStop: noop });
 const canvas = { getContext: () => ctx, addEventListener: noop };
+{
+  const { drawPlacedSprings } = require('../src/lan/spring-placement.ts');
+  const spring = { id: 'timing', ownerName: '타이밍', x: 13, y: 12, direction: -Math.PI / 2 };
+  const bounds = { left: 0, right: 26, top: 0, bottom: 60 };
+  const poses = [];
+  ctx.translate = (x, y) => poses.push({ x, y });
+  try {
+    drawPlacedSprings(ctx, [spring], spring.id, 100, 0.75, false, bounds, 1, undefined, true);
+    assert.deepEqual(poses.pop(), { x: 13, y: 12 }, 'pending input cannot move the plate into an unreacted marble');
+    const confirmed = { ...spring, activatedAt: 0.8 };
+    for (const elapsed of [0.75, 0.8]) {
+      drawPlacedSprings(ctx, [confirmed], undefined, 100, elapsed, false, bounds, 1, undefined, false, true);
+      assert.deepEqual(poses.pop(), { x: 13, y: 12 }, 'confirmation cannot animate ahead of the marble timeline');
+    }
+    drawPlacedSprings(ctx, [confirmed], spring.id, 100, 0.9, false, bounds);
+    assert.deepEqual(poses.pop(), { x: 13, y: 10.5 }, 'the confirmed stroke reaches its physical full extension');
+    console.log('PASS pending and confirmed spring plates stay on the marble timeline');
+  } finally {
+    ctx.translate = noop;
+  }
+}
 const scene = {
   type: 'scene',
   raceId: 'race',
@@ -462,19 +483,38 @@ observer.draw(100);
 const firedLayout = { type: 'spring-layout', raceId: scene.raceId, springs: [{ ...peerSpring, activatedAt: 0.1 }] };
 const oldObserverDraw = observer.draw;
 let immediateStrokes = 0;
-observer.draw = () => immediateStrokes++;
+observer.draw = function (...args) {
+  immediateStrokes++;
+  return oldObserverDraw.apply(this, args);
+};
 observer.setSpringLayout(firedLayout);
-assert.equal(immediateStrokes, 1, 'a new peer activation paints before yielding to the next animation frame');
+assert.equal(immediateStrokes, 0, 'an event without its physical pose must not paint an early stroke');
 observer.setSpringLayout(firedLayout);
-assert.equal(immediateStrokes, 1, 'the same activation does not trigger a second immediate paint');
+assert.equal(immediateStrokes, 0, 'a repeated event still waits for the physical pose');
+observer.push(frame(0.1 + 1 / 60, 3));
+assert.equal(
+  immediateStrokes,
+  1,
+  'the first physical stroke paints during receipt even when animation callbacks are late'
+);
+assert.equal(observer.displayedElapsed, 0.1 + 1 / 60, 'the stroke and marbles advance to the same confirmed pose');
 observer.draw = oldObserverDraw;
-observer.draw(101);
-assert.equal(observer.displayedElapsed, 0.1, 'a peer activation can only advance to a received pose');
-observer.playback.push(frame(0.1 + 1 / 60, 3), 117);
-observer.draw(117);
-assert.equal(observer.displayedElapsed, 0.1 + 1 / 60, 'observers immediately display the first authoritative stroke');
 observer.setSpringLayout(firedLayout);
 assert.equal(observer.firstSpringStroke, undefined, 'repeated layouts do not retrigger the catch-up');
+
+for (const canControl of [false, true]) {
+  const lateConfirmation = new LanView(canvas);
+  lateConfirmation.canControl = canControl;
+  lateConfirmation.setScene(scene);
+  lateConfirmation.setSpringLayout({ type: 'spring-layout', raceId: scene.raceId, springs: [peerSpring] });
+  lateConfirmation.push(frame(0.1, 1));
+  lateConfirmation.push({ ...frame(0.15, 2), personalSpring: { state: 'used', id: peerSpring.id } });
+  lateConfirmation.setSpringLayout(firedLayout);
+  assert.ok(
+    lateConfirmation.displayedElapsed >= 0.1 + 1 / 60,
+    'a late own-spring event uses the already received pose for both hosts and viewers'
+  );
+}
 
 const sequenced = new LanView(canvas);
 sequenced.setScene(scene);
@@ -498,8 +538,13 @@ snapshotObserver.setSpringLayout({ type: 'spring-layout', raceId: scene.raceId, 
 let snapshotStrokes = 0;
 snapshotObserver.draw = () => snapshotStrokes++;
 snapshotObserver.push({ ...frame(0.1, 2, 'running', 100), springLayout: { ...firedLayout, seq: 11 } });
-assert.equal(snapshotStrokes, 1, 'a position snapshot displays the stroke even when its event message is delayed');
+assert.equal(snapshotStrokes, 0, 'the activation-time snapshot has not moved the spring yet');
+snapshotObserver.draw = function (...args) {
+  snapshotStrokes++;
+  return oldObserverDraw.apply(this, args);
+};
 snapshotObserver.push({ ...frame(0.2, 3, 'running', 200), springLayout: { ...firedLayout, seq: 11 } });
+assert.equal(snapshotStrokes, 1, 'a physical snapshot displays the stroke even when its event message is delayed');
 snapshotObserver.push({
   ...frame(0.3, 4, 'running', 300),
   springLayout: { type: 'spring-layout', raceId: scene.raceId, springs: [peerSpring], seq: 10 },

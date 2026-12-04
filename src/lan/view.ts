@@ -608,12 +608,10 @@ export class LanView {
     const waiting = new Set(
       this.placedSprings.filter((spring) => spring.activatedAt === undefined).map((spring) => spring.id)
     );
-    let peerStroke = false;
     for (const spring of springs) {
       // Bring every viewer to the first confirmed physics step of a newly fired spring.
       if (spring.activatedAt !== undefined && waiting.has(spring.id)) {
         this.firstSpringStroke = Math.max(this.firstSpringStroke ?? 0, spring.activatedAt + 1 / 60);
-        peerStroke ||= spring.id !== this.personalSpring?.id;
       }
     }
     // Another player's layout can arrive before the buffered canvas finishes a return stroke.
@@ -624,11 +622,7 @@ export class LanView {
     );
     this.placedSprings = springs.concat(returning);
     this.renderDirty = true;
-    if (peerStroke && this.visible && this.state === 'running' && !globalThis.document?.hidden) {
-      const now = performance.now();
-      // A busy animation callback must not hold an already confirmed visual response.
-      if (now - this.lastPressDraw >= 4) this.paintSpringStroke(now, true);
-    }
+    this.paintConfirmedSpring();
   }
   push(frame: Frame) {
     if (frame.raceId !== this.scene?.raceId || frame.revision !== this.scene.revision) return;
@@ -655,6 +649,7 @@ export class LanView {
     const now = performance.now();
     this.playback.push(frame, now);
     if (frame.springLayout) this.setSpringLayout(frame.springLayout);
+    this.paintConfirmedSpring(now);
     if (advancing && this.visible && globalThis.document && !document.hidden) {
       this.lastPositionUpdate = now;
       const wait = this.lastAnimationFrame + FRAME_RECOVERY_DELAY - now;
@@ -731,9 +726,22 @@ export class LanView {
     // The first local pose should not depend on whether the spectator needed to reduce detail.
     this.paintSpringStroke(performance.now());
   }
-  private paintSpringStroke(now: number, keepPlayback = false) {
+  private paintConfirmedSpring(now = performance.now()) {
+    if (
+      this.firstSpringStroke === undefined ||
+      this.springElapsed < this.firstSpringStroke ||
+      !this.visible ||
+      this.state !== 'running' ||
+      globalThis.document?.hidden ||
+      now - this.lastPressDraw < 4
+    )
+      return;
+    // Paint the first physical response during receipt, with the plate and marbles on one timeline.
+    this.paintSpringStroke(now);
+  }
+  private paintSpringStroke(now: number) {
     this.lastFrameDraw = this.lastPressDraw = now;
-    this.draw(now, keepPlayback);
+    this.draw(now);
   }
   private frame(now: number) {
     const interval = this.resolutionAt ? now - this.resolutionAt : 0;
@@ -822,9 +830,7 @@ export class LanView {
     this.launcherInterval = { before, after, drawing };
     return drawing;
   }
-  private draw(now: number, keepPlayback = false) {
-    const current = keepPlayback ? this.playback.current() : undefined;
-    if (keepPlayback && !current) return;
+  private draw(now: number) {
     if (this.viewportDirty) this.updateViewport();
     const { width: w, height: h, scene } = this;
     const ctx = this.ctx;
@@ -845,7 +851,7 @@ export class LanView {
     ctx.setTransform(dpr, 0, 0, (dpr * backingHeight) / h, 0, 0);
     ctx.fillStyle = '#070a0e';
     ctx.fillRect(0, 0, w, h);
-    const sample = current ?? this.playback.sample(now, this.firstSpringStroke);
+    const sample = this.playback.sample(now, this.firstSpringStroke);
     if (!scene || !sample) return;
     const { before, after, t, elapsed } = sample,
       shown = t >= 1 ? after : before;

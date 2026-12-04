@@ -265,18 +265,17 @@ for (const builtin of [roundhouseStage, orbitalLock]) {
   };
   const rest = positions(layout, 1, false);
   const press = positions(layout, 1, true);
-  assert.ok(press[0] < rest[0] && press[0] > rest[0] - 0.3);
-  assert.equal(press[1], rest[1], 'an unconfirmed press only moves the owner sprite');
-  assert.deepEqual(positions(layout, 1, false), rest, 'a rejected press returns to rest');
+  assert.deepEqual(press, rest, 'an unconfirmed press cannot move either contact face');
+  assert.deepEqual(positions(layout, 1, false), rest, 'a rejected press leaves the physical pose unchanged');
   const confirmed = [{ ...layout[0], activatedAt: 1 }, layout[1]];
-  assert.deepEqual(positions(confirmed, 1, true), press, 'acknowledgement does not rewind the initial movement');
+  assert.deepEqual(positions(confirmed, 1, true), rest, 'acknowledgement alone does not advance the physical pose');
   assert.deepEqual(
     positions(confirmed, 0.95, false, true),
-    press,
-    'a confirmed peer stroke shows the initial pose before the first physical snapshot'
+    rest,
+    'a confirmed peer stroke stays at rest before the marble timeline reaches activation'
   );
   assert.ok(positions(confirmed, 1 + 1 / 60, false)[0] < press[0], 'the authoritative first step takes over');
-  console.log('PASS local spring press, rollback, and handoff to authoritative motion');
+  console.log('PASS cached spring faces wait for authoritative motion without a speculative offset');
 }
 
 // Starting a goal-area map zooms out; a sharper ready bitmap is still valid.

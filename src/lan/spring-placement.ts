@@ -146,9 +146,9 @@ export function drawPlacedSprings(
       ctx.strokeStyle = sceneColor('#111821');
       painting = true;
     }
-    // Give input and newly confirmed strokes an initial pose while physical samples catch up.
+    // Highlight a press immediately, but keep the contact face on the marble timeline.
     const active = pressed || (spring.activatedAt !== undefined && age >= 0),
-      offset = springShape.spring!.distance * personalSpringExtension(Math.max(pressed ? 1 / 240 : 0, age)),
+      offset = springShape.spring!.distance * personalSpringExtension(Math.max(0, age)),
       sin = Math.sin(spring.direction),
       x = spring.x + Math.cos(spring.direction) * offset,
       y = spring.y + sin * offset;

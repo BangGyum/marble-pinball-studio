@@ -211,15 +211,18 @@ console.log('PASS two-step placement, invalid coordinates, stroke bounds, cancel
     console.log('PASS fast participant spring impact remains on the safe side of a thin wall');
     for (const map of stages.filter((candidate) => !hiddenStages.includes(candidate))) {
       const original = JSON.stringify(map);
+      const dense = ['jackpot', 'rapids', 'infinite-funnel'].includes(map.art?.style);
+      const count = dense ? 300 : 20;
       race.prepare(
         map,
-        Array.from({ length: 20 }, (_, i) => `구슬${i}`)
+        Array.from({ length: count }, (_, i) => `구슬${i}`)
       );
-      race.startRace([1, 20]);
-      const springs = [0, -Math.PI / 2, Math.PI / 2].map((direction, index) =>
+      race.startRace([1, count]);
+      const directions = dense ? Array(10).fill(-Math.PI / 2) : [0, -Math.PI / 2, Math.PI / 2];
+      const springs = directions.map((direction, index) =>
         personalSpringEntity(map, {
-          x: (map.width ?? 26) / 2,
-          y: (map.goalY * (index + 1)) / 4,
+          x: (map.width ?? 26) / 2 + (dense ? ((index % 5) - 2) * 2.4 : 0),
+          y: dense ? 5 + Math.floor(index / 5) * 4 : (map.goalY * (index + 1)) / 4,
           direction,
         })
       );
@@ -237,7 +240,7 @@ console.log('PASS two-step placement, invalid coordinates, stroke bounds, cancel
       });
       assert.equal(
         race.physics.world.GetBodyCount(),
-        bodiesBeforeRemoval - 3,
+        bodiesBeforeRemoval - springs.length,
         `${map.title}: all temporary bodies removed`
       );
       for (let i = 0; i < 240 && race.state === 'running'; i++) race.advance();
@@ -251,7 +254,7 @@ console.log('PASS two-step placement, invalid coordinates, stroke bounds, cancel
       );
       assert.equal(JSON.stringify(map), original, `${map.title}: map data unchanged`);
       console.log(
-        `PASS personal springs on ${map.title}: 20 marbles, 3 concurrent strokes, cleanup and continued physics`
+        `PASS personal springs on ${map.title}: ${count} marbles, ${springs.length} concurrent strokes, cleanup and continued physics`
       );
     }
   } finally {

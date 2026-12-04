@@ -150,6 +150,26 @@ function reversedPairs(passes, next) {
         }
       }
     }
+    // A captured 300-marble WebRTC race left this pack locked at the first ledge.
+    const jam = require('./funnel-jam.json');
+    Math.random = () => 0.5;
+    race.prepare(
+      stage,
+      jam.map((_, i) => String(i))
+    );
+    race.startRace([1, jam.length]);
+    jam.forEach(([x, y], id) => {
+      race.physics.placeMarble(id, x, y);
+      Object.assign(race.balls[id], { x, y, px: x, py: y });
+    });
+    for (let step = 0; step < 20 * 60; step++) race.advance();
+    assert.equal(
+      race.balls.filter((b) => Math.hypot(b.x - funnel.x, b.y - funnel.y) > 24).length,
+      0,
+      'the captured pack clears the first ledge without moving walls or force-ranking marbles'
+    );
+    assert.equal(race.rescues, 0, 'the released pack does not cross a wall');
+    console.log('PASS captured first-ledge jam drains through the unchanged corridor');
   } finally {
     Math.random = random;
     race.physics.clearMarbles();

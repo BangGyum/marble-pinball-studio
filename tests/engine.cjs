@@ -158,12 +158,25 @@ const arrives = (t) => ({ x: 2, y: Math.min(101, 5 + t * 40) });
       timedGate: { period: 10, openFor: 2, phase: 0, angle: 1, releaseAfter: 100 },
     },
   };
-  const { race, run } = scripted({ ...open, entities: [gate] }, [arrives, () => ({ x: 10, y: 50 })]);
-  run(159);
-  assert.equal(race.state, 'running', 'a permanent gate release is always awaited');
-  run(170);
-  assert.equal(race.finishReason, 'stalled');
-  assert.ok(race.elapsed > 160 && race.elapsed < 161.5);
+  for (const device of [
+    gate,
+    {
+      ...gate,
+      props: {
+        density: 1,
+        restitution: 0,
+        angularVelocity: 1,
+        spinCycle: { period: 10, runFor: 5, phase: 0, idleSpeed: 0, releaseAfter: 100 },
+      },
+    },
+  ]) {
+    const { race, run } = scripted({ ...open, entities: [device] }, [arrives, () => ({ x: 10, y: 50 })]);
+    run(159);
+    assert.equal(race.state, 'running', 'a permanent device release is always awaited');
+    run(170);
+    assert.equal(race.finishReason, 'stalled');
+    assert.ok(race.elapsed > 160 && race.elapsed < 161.5);
+  }
 }
 {
   // A marble circling forever never stops, so only the long race-wide limit can end it.

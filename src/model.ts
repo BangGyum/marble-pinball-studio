@@ -355,6 +355,7 @@ export function validateStage(value: unknown): StageDef {
         gate ||
         !finite(spin.period, 2, 30) ||
         !finite(spin.runFor, 0.5, spin.period - 0.5) ||
+        (spin.releaseAfter !== undefined && !finite(spin.releaseAfter, 5, 180)) ||
         !finite(spin.phase, -60, 60) ||
         !finite(spin.idleSpeed, -5, 5))
     )

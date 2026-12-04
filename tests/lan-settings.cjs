@@ -136,6 +136,8 @@ const code = ts.transpileModule(
         ['roundhouse', true],
         ['orbital-lock', true],
         ['jackpot', true],
+        ['rapids', true],
+        ['infinite-funnel', true],
         ['네온 파이프라인', false],
       ]) {
         const mapId = stages.findIndex((stage) => stage.art?.style === style || stage.title === style);
@@ -173,9 +175,8 @@ const code = ts.transpileModule(
         assert.equal(messages.at(-1).state, 'paused');
         command({ type: 'reset' });
       }
-      console.log(
-        'PASS two-map latest positions, full-state fallback, reliable late joins, pause, reset and map transitions'
-      );
+      console.log('PASS latest positions, full-state fallback, reliable late joins, pause, reset and map transitions');
+      await delay(1050); // The expanded map matrix uses the connection's 30-command rate window.
       command({
         type: 'configure',
         settings: {
@@ -187,6 +188,8 @@ const code = ts.transpileModule(
       });
       command({ type: 'place-spring', x: 32, y: 8.5, direction: -Math.PI / 2 });
       command({ type: 'start' });
+      room.advance();
+      room.advance();
       command({ type: 'use-spring' });
       const strokeId = messages.findLast((m) => m.type === 'result').requestId;
       room.receive(
@@ -204,10 +207,15 @@ const code = ts.transpileModule(
       command({ type: 'speed', value: 1 });
       const confirmed = latest.at(-1).frame.springLayout;
       assert.equal(confirmed.springs.length, 1);
-      assert.equal(confirmed.springs[0].activatedAt, 0);
+      assert.equal(confirmed.springs[0].activatedAt, 2 / 60);
       command({ type: 'speed', value: 1 });
       assert.ok(latest.at(-1).frame.springLayout.seq > confirmed.seq);
       assert.deepEqual(latest.at(-1).frame.springLayout.springs, confirmed.springs);
+      room.advance();
+      command({ type: 'speed', value: 1 });
+      assert.equal(latest.at(-1).timing, 'first', 'the first physical spring pose bypasses the ordinary frame queue');
+      command({ type: 'speed', value: 1 });
+      assert.equal(latest.at(-1).timing, 'queued', 'later spring poses return to coalesced delivery');
       command({ type: 'pause' });
       assert.equal(messages.at(-1).springLayout, undefined, 'paused snapshots do not force repeated spring redraws');
       command({ type: 'pause' });

@@ -58,7 +58,7 @@ export type EntityPhysicalProps = {
   oscillation?: { amplitude: number; period: number };
   sliding?: { amplitude: number; period: number; phase: number; direction?: number };
   timedGate?: { period: number; openFor: number; phase: number; angle: number; releaseAfter?: number };
-  spinCycle?: { period: number; runFor: number; phase: number; idleSpeed: number };
+  spinCycle?: { period: number; runFor: number; phase: number; idleSpeed: number; releaseAfter?: number };
   life?: number;
 };
 

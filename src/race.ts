@@ -100,7 +100,7 @@ export class Race {
   onFinish: (winners: Ball[]) => void = () => {};
   private walls?: WallGuard;
   private progressAt = 0;
-  // Timed gates may hold every marble on purpose until their permanent release.
+  // Timed devices may hold every marble on purpose until their permanent release.
   private holdUntil = 0;
   // A wedged marble must also outlast every periodic device that could still free it.
   private trapSeconds = 60;
@@ -123,7 +123,10 @@ export class Race {
     this.rescues = 0;
     this.progressAt = 0;
     const props = (stage.entities ?? []).map((e) => e.props);
-    this.holdUntil = Math.max(0, ...props.map((p) => p.timedGate?.releaseAfter ?? 0));
+    this.holdUntil = Math.max(
+      0,
+      ...props.map((p) => Math.max(p.timedGate?.releaseAfter ?? 0, p.spinCycle?.releaseAfter ?? 0))
+    );
     this.trapSeconds =
       2 *
       Math.max(

@@ -94,6 +94,7 @@ export async function createRaceRoom(
   });
   let springLayoutDirty = false;
   let springStrokePending = false;
+  let springPosePending = false;
   let springBroadcast: (() => void) | undefined;
   let cancelStartWarmup: (() => void) | undefined;
   const warmedStarts = new Set<string>();
@@ -122,6 +123,7 @@ export async function createRaceRoom(
     if (!preservePlacements) personalSprings.clear();
     springLayoutDirty = preservePlacements && personalSprings.size > 0;
     springStrokePending = false;
+    springPosePending = false;
     activeSprings.clear();
     launcherGuides.clear();
     guidesSentAt = -1;
@@ -230,6 +232,7 @@ export async function createRaceRoom(
     race.advance();
     if (springStrokePending) {
       springStrokePending = false;
+      springPosePending = true;
       springBroadcast ??= defer(broadcast);
     }
     for (const id of race.physics.getLauncherGuideIds()) launcherGuides.add(id);
@@ -258,11 +261,13 @@ export async function createRaceRoom(
       hasSprings = entities.some((e) => e.shape.type === 'box' && e.shape.spring);
     const latestPositions =
       snapshot.state === 'running' &&
-      ['jackpot', 'roundhouse', 'orbital-lock'].includes(race.stage.art?.style ?? '') &&
+      ['jackpot', 'roundhouse', 'orbital-lock', 'rapids', 'infinite-funnel'].includes(race.stage.art?.style ?? '') &&
       !entities.some(({ shape }) => shape.type === 'circle' && shape.launcher);
     const springRace = race.state === 'running' && (hasSprings || activeSprings.size > 0);
     const denseCadence = publishWithPhysics() && !springRace;
-    const timing = snapshot.elapsed <= STEP_SECONDS ? 'first' : denseCadence ? 'now' : 'queued';
+    // The first matching plate and marble pose must not wait behind ordinary position fan-out.
+    const timing = snapshot.elapsed <= STEP_SECONDS || springPosePending ? 'first' : denseCadence ? 'now' : 'queued';
+    springPosePending = false;
     guidesSentAt = race.elapsed;
     // Only the last fields are private. Serialize all marble positions once, even with ten different springs.
     let common: string | undefined;

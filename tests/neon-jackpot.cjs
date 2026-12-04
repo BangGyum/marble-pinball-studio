@@ -41,8 +41,15 @@ for (const spinCycle of [
   { ...blade.props.spinCycle, runFor: 40 },
   { ...blade.props.spinCycle, idleSpeed: Infinity },
   { ...blade.props.spinCycle, phase: '0' },
+  ...[null, NaN, 0, 181].map((releaseAfter) => ({ ...blade.props.spinCycle, releaseAfter })),
 ])
   assert.throws(() => validateStage({ ...stage, entities: [{ ...blade, props: { ...blade.props, spinCycle } }] }));
+
+const releasingRotor = { period: 10, runFor: 5.5, phase: 0, idleSpeed: 0.3, releaseAfter: 22 };
+assert.equal(rotorPower(releasingRotor, 12), 1, 'early mixing retains its full power');
+assert.equal(rotorPower(releasingRotor, 22.5), 0.5, 'release smoothly reduces power over one second');
+assert.equal(rotorPower(releasingRotor, 32), 0, 'a later cycle cannot restart mixing after release');
+assert.equal(rotorPower({ ...releasingRotor, releaseAfter: undefined }, 32), 1, 'legacy rotors keep cycling');
 
 const inside = (ball, points) => {
   let hit = false;
@@ -141,7 +148,7 @@ const inside = (ball, points) => {
     Math.random = random;
   }
   const results = [];
-  for (const count of process.argv[2] ? [Number(process.argv[2])] : [1, 9, 20, 28, 49]) {
+  for (const count of process.argv[2] ? [Number(process.argv[2])] : [1, 9, 20, 28, 49, 300]) {
     for (const initial of process.argv[3] ? [Number(process.argv[3])] : [123456, 271828, 314159]) {
       let seed = initial;
       Math.random = () => {

@@ -105,6 +105,7 @@ export class Box2dPhysics implements IPhysics {
   private breakableContacts = new Map<PhysicsEntity, Set<number>>();
   private motionTime = 0;
   private randomizeStart = false;
+  private marbleFriction = 0.2;
   private vortex: StageDef['vortex'];
   private windZones: WindZone[] = [];
   private waterZones: NonNullable<StageDef['waterZones']> = [];
@@ -228,6 +229,8 @@ export class Box2dPhysics implements IPhysics {
     this.exitBridge = stage.exitBridge;
     this.windTime = 0;
     this.randomizeStart = stage.randomizeStart === true;
+    // Let a dense spiral pack slide through the ledges instead of forming friction-locked arches.
+    this.marbleFriction = stage.art?.style === 'infinite-funnel' ? 0 : 0.2;
     const backed = (stage.entities ?? []).filter(
       (e) => e.shape.type === 'polyline' && e.shape.backing && !e.shape.sensor
     );
@@ -238,7 +241,7 @@ export class Box2dPhysics implements IPhysics {
     this.reinforcedWalls = !needsFineSteps && backed.length ? new WallGuard({ ...stage, entities: backed }) : undefined;
     this.limitDenseMarbleCcd =
       stage.art?.style === 'jackpot' ||
-      (hasMovingDevices === true && ['roundhouse', 'orbital-lock'].includes(stage.art?.style ?? ''));
+      (hasMovingDevices === true && ['roundhouse', 'orbital-lock', 'rapids'].includes(stage.art?.style ?? ''));
     // Compound train contacts need more positional convergence with fewer marble-pair sweeps.
     this.densePositionIterations = stage.art?.style === 'roundhouse' && hasMovingDevices ? 12 : 4;
     // Retain pair sweeps in the lower course after the crowded upper basin.
@@ -453,6 +456,7 @@ export class Box2dPhysics implements IPhysics {
     def.set_position(this.vector);
     const body = this.leaks.recordLeak(this.world.CreateBody(def));
     const fixture = this.leaks.recordLeak(body.CreateFixture(shape, 1));
+    fixture.SetFriction(this.marbleFriction);
     const filter = this.leaks.recordLeak(fixture.GetFilterData());
     this.leaks.recordLeak(body.GetPosition());
     this.leaks.recordLeak(body.GetLinearVelocity());
@@ -1111,8 +1115,14 @@ export class Box2dPhysics implements IPhysics {
     }
     for (const body of this.deleteCandidates) this.world.DestroyBody(body);
     this.deleteCandidates.length = 0;
-    const substeps = this.collisionSubsteps;
-    const reinforced = substeps === 4 && this.reinforcedWalls;
+    // A spring can launch an entire pack. Shorter steps avoid repeated slow CCD pair searches
+    // while retaining the same half-radius travel limit for switching continuous collision on.
+    const springPack =
+      this.limitDenseMarbleCcd &&
+      this.collisionSubsteps === 4 &&
+      this.springs.some((e) => e.shape.type === 'box' && e.shape.spring?.personal);
+    const substeps = springPack ? 8 : this.collisionSubsteps;
+    const reinforced = substeps <= 8 && this.reinforcedWalls;
     const dt = seconds / substeps;
     const limitMarbleCcd = this.limitDenseMarbleCcd && reinforced;
     const bulletSpeedSquared = (MARBLE_RADIUS / (2 * dt)) ** 2;
@@ -1178,7 +1188,7 @@ export class Box2dPhysics implements IPhysics {
           if (body.IsBullet() !== fast) body.SetBullet(fast);
         }
       }
-      this.world.Step(dt, 8, substeps === 4 ? this.densePositionIterations : 8);
+      this.world.Step(dt, 8, substeps <= 8 ? this.densePositionIterations : 8);
       if (guard) this.guardMapCrossings();
       // Check reinforced rails at each solver step so a rotor cannot push a marble through between ticks.
       if (reinforced) this.guardReinforcedWalls(reinforced);

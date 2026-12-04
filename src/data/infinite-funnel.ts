@@ -74,7 +74,7 @@ export const infiniteFunnel: StageDef = {
     ],
   },
   windZones: [
-    { type: 'vortex', x: 32, y: 44, radius: 31, innerRadius: 5.8, speed: 18, radial: -3, gust: 0.035 },
+    { type: 'vortex', x: 32, y: 44, radius: 31, innerRadius: 5.8, speed: 18, radial: -4, gust: 0.035 },
     { type: 'directional', x: 24, y: 10, width: 18, height: 10, velocityX: 13, velocityY: 6, strength: 4 },
     { type: 'vortex', x: 32, y: 44, radius: 6.4, speed: 3, radial: -10 },
   ],

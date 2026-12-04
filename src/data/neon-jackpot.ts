@@ -79,7 +79,7 @@ for (let blade = 0; blade < 5; blade++) {
         density: 1,
         restitution: 0.12,
         angularVelocity: 2.1,
-        spinCycle: { period: 10, runFor: 5.5, phase: 0, idleSpeed: 0.3 },
+        spinCycle: { period: 10, runFor: 5.5, phase: 0, idleSpeed: 0.3, releaseAfter: 35 },
       },
     });
   }
@@ -106,7 +106,13 @@ const gate = (hinge: Point, tip: Point, angle: number, phase: number): MapEntity
         [nx, ny],
       ],
     },
-    props: { density: 1, restitution: 0.05, angularVelocity: 0, timedGate: { period: 10, openFor: 4.5, phase, angle } },
+    props: {
+      density: 1,
+      restitution: 0.05,
+      angularVelocity: 0,
+      // Preserve the mixing phase, then leave both exits open for the final marbles.
+      timedGate: { period: 10, openFor: 4.5, phase, angle, releaseAfter: 35 },
+    },
   };
 };
 const boost = (x: number, y: number, angle: number): MapEntity => ({

@@ -41,7 +41,8 @@ const stage = (entities) => validateStage({ title: 'Physics regression', goalY: 
   try {
     const { roundhouse } = require('../src/data/roundhouse.ts');
     const { orbitalLock } = require('../src/data/orbital-lock.ts');
-    for (const map of [roundhouse, orbitalLock]) {
+    const { zigzagRapids } = require('../src/data/zigzag-rapids.ts');
+    for (const map of [roundhouse, orbitalLock, zigzagRapids]) {
       physics.createStage(map);
       for (let id = 0; id < 300; id++) physics.createMarble(id, 12 + (id % 10) * 0.61, -5 - Math.floor(id / 10) * 0.62);
       physics.start();
@@ -99,7 +100,7 @@ const stage = (entities) => validateStage({ title: 'Physics regression', goalY: 
       physics.clearMarbles();
       physics.clear();
     }
-    console.log('PASS roundhouse and orbital dense slow/fast CCD and small-field collision protection');
+    console.log('PASS roundhouse, orbital and rapids dense slow/fast CCD and small-field collision protection');
 
     const { neonJackpot } = require('../src/data/neon-jackpot.ts');
     const originalRandom = Math.random;
