@@ -1,5 +1,6 @@
 import { sceneColor, sceneGlow } from './scene-theme';
 import { drawFunnelArt } from './funnel-art';
+import { drawFountainArt, drawFountainStatus } from './fountain-art';
 import { drawTwinFunnelArt } from './twin-funnel-art';
 import { drawLadderArt, drawLadderDevices } from './ladder-art';
 import { drawCascadeArt, drawCascadeDevices } from './cascade-art';
@@ -35,6 +36,7 @@ export function drawMapOverlay(
   view?: ViewBounds,
   elapsed = 0
 ) {
+  if (stage.art?.style === 'fountain-finish') drawFountainStatus(ctx, stage, elapsed);
   if (stage.art?.style === 'tidal-locks') drawLockSignals(ctx, stage, scale, elapsed, view);
   if (stage.bubbleMine) drawMineRide(ctx, stage, elapsed, scale, cacheBackground, view);
   if (stage.art?.style === 'reversal-ladder') drawLadderDevices(ctx, stage, entities, view);
@@ -113,6 +115,10 @@ export function drawMapArt(
 ) {
   if (stage.bubbleMine) drawMineRail(ctx, stage.bubbleMine);
   if (!stage.art) return;
+  if (stage.art.style === 'fountain-finish') {
+    drawFountainArt(ctx, stage);
+    return;
+  }
   if (stage.art.style === 'dot-wave') {
     const contour = stage.art.contours[0];
     ctx.save();

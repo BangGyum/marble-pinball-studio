@@ -21,12 +21,16 @@ export const ART_STYLES = [
   'one-bounce',
   'tidal-locks',
   'dot-wave',
+  'fountain-finish',
 ] as const;
 
 type BridgeArea = { x: number; y: number; width: number; height: number };
 type Bridge = { entry: BridgeArea; deck: [number, number][] };
 
 export type WindZone = {
+  // Race time window. Omitting it preserves continuously repeating wind.
+  startAfter?: number;
+  stopAfter?: number;
   dutyCycle?: number;
   pulse?: number;
   period?: number;

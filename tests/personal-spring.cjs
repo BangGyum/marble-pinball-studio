@@ -211,7 +211,7 @@ console.log('PASS two-step placement, invalid coordinates, stroke bounds, cancel
     console.log('PASS fast participant spring impact remains on the safe side of a thin wall');
     for (const map of stages.filter((candidate) => !hiddenStages.includes(candidate))) {
       const original = JSON.stringify(map);
-      const dense = ['jackpot', 'rapids', 'infinite-funnel'].includes(map.art?.style);
+      const dense = ['jackpot', 'rapids', 'infinite-funnel', 'fountain-finish'].includes(map.art?.style);
       const count = dense ? 300 : 20;
       race.prepare(
         map,

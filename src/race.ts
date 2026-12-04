@@ -125,6 +125,7 @@ export class Race {
     const props = (stage.entities ?? []).map((e) => e.props);
     this.holdUntil = Math.max(
       0,
+      ...(stage.windZones ?? []).map((wind) => Math.max(wind.startAfter ?? 0, wind.stopAfter ?? 0)),
       ...props.map((p) => Math.max(p.timedGate?.releaseAfter ?? 0, p.spinCycle?.releaseAfter ?? 0))
     );
     this.trapSeconds =

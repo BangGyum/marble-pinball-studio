@@ -16,6 +16,11 @@ import { MapTransition } from './map-transition';
 import { getSceneTheme, sceneColor } from './scene-theme';
 
 const details: Record<string, [string, string, string]> = {
+  '분수대 피니시': [
+    '분수 · 막판 역전',
+    '양쪽 분수에서 솟구친 구슬이 중앙 착지 날개로 모여요. 최대 세 번의 분사 후에는 바람이 멈추고 모두 아래로 내려가요.',
+    '#72edee',
+  ],
   '도트 파도': [
     '물결 핀 · 범퍼',
     '민트색 핀과 금색 범퍼 사이를 지나요. 굽은 측벽은 구슬을 안쪽으로 돌려보내고, 하단은 핀 간격이 넓어요.',

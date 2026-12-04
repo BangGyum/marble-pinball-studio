@@ -210,6 +210,8 @@ export function validateStage(value: unknown): StageDef {
       (wind.pulse !== undefined && !finite(wind.pulse, 0, 1)) ||
       (wind.dutyCycle !== undefined && !finite(wind.dutyCycle, 0.1, 1)) ||
       (wind.period !== undefined && !finite(wind.period, 1, 60)) ||
+      (wind.startAfter !== undefined && !finite(wind.startAfter, 0, 300)) ||
+      (wind.stopAfter !== undefined && (!finite(wind.stopAfter, 0, 300) || wind.stopAfter <= (wind.startAfter ?? 0))) ||
       (wind.fan !== undefined &&
         (!wind.fan ||
           !finite(wind.fan.x, -1000, 1000) ||
