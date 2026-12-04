@@ -166,3 +166,21 @@ assert.equal(bitmaps.length, count + 2, 'marble paint and label are rebuilt for 
 assert.equal(bitmaps.at(-1).ctx.fillStyle, '#44382d');
 assert.equal(bitmaps.at(-1).ctx.strokeStyle, '#fff8eb');
 console.log('PASS theme-aware background, minimap and label caches without repeated allocations');
+
+// Load the palette as a December page, then toggle the theme on that same page.
+global.document = { documentElement: { dataset: { season: 'christmas' } } };
+delete require.cache[require.resolve('../src/scene-theme.ts')];
+const holiday = require('../src/scene-theme.ts');
+for (const [theme, floor, rail, pin, bumper] of [
+  ['dark', '#294b39', '#efdba6', '#c6e8cd', '#e3817f'],
+  ['beige', '#d7e3d1', '#785b2b', '#395d47', '#923e4d'],
+  ['dark', '#294b39', '#efdba6', '#c6e8cd', '#e3817f'],
+]) {
+  holiday.setSceneTheme(theme);
+  assert.equal(holiday.sceneColor('#10232f'), floor);
+  assert.equal(holiday.sceneColor('#64f4e050'), rail + '50');
+  assert.equal(holiday.pinColor('#64f4e0'), pin);
+  assert.equal(holiday.pinColor('#ffd184'), bumper);
+  assert.equal(new Set(['#65efda', '#79baff', '#ba9cff', '#ff96ce', '#ffd279'].map(holiday.sceneColor)).size, 5);
+}
+console.log('PASS Christmas course colors, distinct devices and routes across theme changes');

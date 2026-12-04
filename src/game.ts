@@ -15,7 +15,7 @@ import { CROWDED_RACE_SIZE, RenderResolution } from './render-resolution';
 import { drawMarble, drawMarbleLabel } from './marble-art';
 import { MarbleElasticity } from './marble-elasticity';
 import { drawMantaPenalty } from './manta-penalty';
-import { getSceneTheme, sceneColor } from './scene-theme';
+import { christmasScene, getSceneTheme, sceneColor } from './scene-theme';
 import { drawFunnelEntryCue } from './funnel-art';
 import { DOLPHIN_DURATION, validateDolphins, type DolphinSettings } from './dolphin';
 import { SeaAnimalRenderer as DolphinRenderer } from './sea-animal-render';
@@ -434,7 +434,7 @@ export class Game extends Race {
     if (this.canvas.height !== pixelHeight) this.canvas.height = pixelHeight;
     ctx.setTransform(this.canvas.width / w, 0, 0, this.canvas.height / h, 0, 0);
     const beige = getSceneTheme() === 'beige';
-    ctx.fillStyle = beige ? '#f4ede1' : '#070a0e';
+    ctx.fillStyle = beige && !christmasScene ? '#f4ede1' : sceneColor('#070a0e');
     ctx.fillRect(0, 0, w, h);
     const now = performance.now();
     const dt = this.lastRender ? Math.max(0, Math.min(0.1, (now - this.lastRender) / 1000)) : 1 / 60;
@@ -623,7 +623,7 @@ export class Game extends Race {
     ctx.clip();
     ctx.translate(m.x, m.y);
     ctx.scale(scale, scale);
-    ctx.fillStyle = getSceneTheme() === 'beige' ? '#e9dcc4' : '#142027';
+    ctx.fillStyle = getSceneTheme() === 'beige' && !christmasScene ? '#e9dcc4' : sceneColor('#142027');
     ctx.fillRect(0, 0, mapWidth, this.stage.goalY);
     this.renderCache.drawMinimap(ctx, this.stage, entities, scale, Math.min(devicePixelRatio, 2));
     drawWind(ctx, this.stage.windZones ?? [], this.elapsed, scale);

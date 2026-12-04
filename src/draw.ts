@@ -1,4 +1,4 @@
-import { sceneColor, sceneGlow } from './scene-theme';
+import { pinColor, sceneColor, sceneGlow } from './scene-theme';
 import { BARREL_LENGTH } from './marble-launcher';
 import { drawLauncher } from './launcher-art';
 import { drawPersonalSpring } from './personal-spring-art';
@@ -66,7 +66,7 @@ export function drawEntities(
     if (plainCircles && shape.type === 'circle' && !shape.launcher && i !== selected) {
       const r = shape.radius + 16 / scale;
       if (view && (e.x + r < view.left || e.x - r > view.right || e.y + r < view.top || e.y - r > view.bottom)) return;
-      ctx.fillStyle = sceneColor(shape.color ?? '#59eada');
+      ctx.fillStyle = pinColor(shape.color ?? '#59eada');
       ctx.beginPath();
       ctx.arc(e.x, e.y, shape.radius, 0, Math.PI * 2);
       ctx.fill();
@@ -120,7 +120,7 @@ export function drawEntities(
     ctx.translate(e.x, e.y);
     ctx.rotate(e.angle);
     const color = i === selected ? '#ffffff' : (shape.color ?? (shape.type === 'polyline' ? '#b5edeb' : '#59eada'));
-    ctx.fillStyle = sceneColor(color);
+    ctx.fillStyle = shape.type === 'circle' && !shape.launcher ? pinColor(color) : sceneColor(color);
     ctx.strokeStyle = sceneColor(color);
     ctx.lineWidth = (i === selected ? 3 : 1.6) / scale;
     ctx.shadowColor = sceneColor(color);

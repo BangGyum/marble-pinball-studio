@@ -1,4 +1,4 @@
-import { sceneColor, sceneGlow } from './scene-theme';
+import { christmasScene, getSceneTheme, sceneColor, sceneGlow } from './scene-theme';
 import { drawFunnelArt } from './funnel-art';
 import { drawFountainArt, drawFountainStatus } from './fountain-art';
 import { drawTwinFunnelArt } from './twin-funnel-art';
@@ -106,11 +106,48 @@ function deckOpacity(deck: NonNullable<StageDef['exitBridge']>, ball: { x: numbe
 }
 
 // Pure scenery: these surfaces, beams and lamps never enter the physics world.
+let tartan: CanvasPattern | null = null;
+function tartanPaint(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D) {
+  if (!tartan) {
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = 96;
+    const ink = tile.getContext('2d')!;
+    for (const [offset, width, color] of [
+      [8, 9, '#101b1642'],
+      [20, 2, '#b8706538'],
+      [48, 1, '#d7c48a40'],
+    ] as const) {
+      ink.fillStyle = color;
+      ink.fillRect(offset, 0, width, 96);
+      ink.fillRect(0, offset, 96, width);
+    }
+    tartan = ctx.createPattern(tile, 'repeat')!;
+    tartan.setTransform({ a: 1 / 12, d: 1 / 12 });
+  }
+  return tartan;
+}
+
 export function drawMapArt(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   stage: StageDef,
   scale: number,
   cacheBackground = true,
+  view?: ViewBounds
+) {
+  drawScenery(ctx, stage, scale, cacheBackground, view);
+  if (!christmasScene || stage.art?.style === 'dot-wave') return;
+  ctx.save();
+  ctx.fillStyle = tartanPaint(ctx);
+  ctx.globalAlpha *= getSceneTheme() === 'beige' ? 0.24 : 0.42;
+  ctx.fillRect(0, -2, stage.width ?? 26, stage.goalY + 4);
+  ctx.restore();
+}
+
+function drawScenery(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  stage: StageDef,
+  scale: number,
+  cacheBackground: boolean,
   view?: ViewBounds
 ) {
   if (stage.bubbleMine) drawMineRail(ctx, stage.bubbleMine);
@@ -128,6 +165,11 @@ export function drawMapArt(
     ctx.closePath();
     ctx.fillStyle = sceneColor('#10232f');
     ctx.fill();
+    if (christmasScene) {
+      ctx.fillStyle = tartanPaint(ctx);
+      ctx.globalAlpha *= getSceneTheme() === 'beige' ? 0.32 : 0.65;
+      ctx.fill();
+    }
     ctx.restore();
     return;
   }

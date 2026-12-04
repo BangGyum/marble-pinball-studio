@@ -5,7 +5,7 @@ import { bridgeBallOpacity, drawMapArt, drawMapOverlay, usesGlassRails } from '.
 import { drawWind } from '../wind-render';
 import type { ViewBounds } from '../art-visibility';
 import { drawWater } from '../water-render';
-import { getSceneTheme, sceneColor } from '../scene-theme';
+import { getSceneTheme, pinColor, sceneColor } from '../scene-theme';
 import { drawCelebration } from '../celebration';
 import { drawFunnelEntryCue } from '../funnel-art';
 import { RenderCache } from '../render-cache';
@@ -849,7 +849,7 @@ export class LanView {
     if (this.canvas.width !== Math.round(w * dpr)) this.canvas.width = Math.round(w * dpr);
     if (this.canvas.height !== Math.round(backingHeight * dpr)) this.canvas.height = Math.round(backingHeight * dpr);
     ctx.setTransform(dpr, 0, 0, (dpr * backingHeight) / h, 0, 0);
-    ctx.fillStyle = '#070a0e';
+    ctx.fillStyle = sceneColor('#070a0e');
     ctx.fillRect(0, 0, w, h);
     const sample = this.playback.sample(now, this.firstSpringStroke);
     if (!scene || !sample) return;
@@ -978,7 +978,7 @@ export class LanView {
       ctx.save();
       ctx.shadowBlur = 0;
       for (const [color, path] of plainPins.paths) {
-        ctx.fillStyle = sceneColor(color);
+        ctx.fillStyle = pinColor(color);
         ctx.fill(path);
       }
       ctx.restore();
@@ -1401,7 +1401,7 @@ export class LanView {
     batchMarkers: boolean
   ) {
     ctx.globalAlpha = 1;
-    ctx.fillStyle = '#142027';
+    ctx.fillStyle = sceneColor('#142027');
     ctx.fillRect(0, 0, stage.width ?? 26, stage.goalY);
     this.cache.drawMinimap(ctx, this.minimapStage!, entities, scale, density);
     drawWind(ctx, stage.windZones ?? [], elapsed, scale);

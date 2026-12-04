@@ -1,0 +1,196 @@
+[data-season="christmas"] {
+  --winter-snow: #e1f0e9;
+  --winter-berry: #ffa2ac;
+  --winter-fir: #9be0bb;
+  --winter-border: #506251;
+  --winter-ribbon: #582732;
+  --winter-header: #13271f;
+  --winter-base: #0d1718;
+  --winter-edge: #271a21;
+  --gift-card: #233c30;
+  --gift-well: #101e18;
+  --gift-trim: #7e8260;
+  --gift-gold: #f1d6a0;
+  --gift-label: #f9f2df;
+  --gift-copy: #cad4c5;
+  --gift-band: #42262b;
+}
+[data-season="christmas"] .map-gallery {
+  isolation: isolate;
+  background: linear-gradient(110deg, var(--winter-edge), var(--winter-base) 36% 72%, var(--winter-header));
+}
+[data-theme="beige"][data-season="christmas"] {
+  --winter-snow: #7c938d;
+  --winter-berry: #8b3145;
+  --winter-fir: #295d47;
+  --winter-border: #c8b99e;
+  --winter-ribbon: #efd4d1;
+  --winter-header: #e3e9db;
+  --winter-base: #f5efe4;
+  --winter-edge: #f2e3dc;
+  --gift-card: #e2eadb;
+  --gift-well: #f1f0e5;
+  --gift-trim: #a39875;
+  --gift-gold: #71552e;
+  --gift-label: #253e31;
+  --gift-copy: #4b5e50;
+  --gift-band: #efdad9;
+}
+[data-season="christmas"] .map-grid .map-card {
+  --map-accent: var(--gift-gold);
+  background: var(--gift-card);
+  border-color: var(--gift-trim);
+  box-shadow: 0 4px 12px #15181118;
+}
+[data-season="christmas"] .map-grid .map-card:is(:hover, :focus-visible) {
+  border-color: var(--gift-gold);
+  outline-color: var(--gift-gold);
+}
+[data-season="christmas"] .map-card-heading {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      transparent 0 31px,
+      #18251e24 31px 38px,
+      transparent 38px 41px,
+      #c8ac753a 41px 42px,
+      transparent 42px 64px
+    ),
+    repeating-linear-gradient(
+      0deg,
+      transparent 0 18px,
+      #18251e22 18px 25px,
+      transparent 25px 30px,
+      #bc737333 30px 32px,
+      transparent 32px 56px
+    );
+}
+[data-season="christmas"] .map-grid .map-preview {
+  background: radial-gradient(ellipse at center, var(--gift-card), var(--gift-well) 82%);
+  border-block: 1px solid var(--gift-trim);
+}
+[data-season="christmas"] .map-grid .map-card-tag {
+  color: var(--gift-gold);
+  background: var(--gift-well);
+  border-color: var(--gift-trim);
+}
+[data-season="christmas"] .map-grid .map-card-title,
+[data-season="christmas"] .map-grid .map-card-play-count {
+  color: var(--gift-label);
+}
+[data-season="christmas"] .map-grid .map-card-description {
+  color: var(--gift-copy);
+}
+[data-season="christmas"] .map-grid .map-card-action {
+  margin: 0 -16px -16px;
+  padding: 10px 16px;
+  background: var(--gift-band);
+  color: var(--gift-label);
+  border-color: var(--gift-trim);
+}
+[data-season="christmas"] .map-card-ball {
+  color: var(--gift-gold);
+}
+[data-season="christmas"] .gallery-snow {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+[data-season="christmas"] .gallery-snow::before {
+  content: "";
+  position: absolute;
+  inset: -224px -28px 0;
+  color: var(--winter-snow);
+  opacity: 0.46;
+  background-image:
+    radial-gradient(circle at 11% 23%, currentColor 1px, transparent 1.8px),
+    radial-gradient(circle at 75% 14%, currentColor 1.3px, transparent 2px),
+    radial-gradient(circle at 43% 57%, currentColor 0.8px, transparent 1.6px),
+    radial-gradient(circle at 91% 71%, currentColor 0.8px, transparent 1.5px),
+    radial-gradient(circle at 28% 89%, currentColor 1.5px, transparent 2.4px),
+    radial-gradient(circle at 64% 42%, currentColor 0.6px, transparent 1.3px);
+  background-size: 183px 224px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-season="christmas"] .gallery-snow::before {
+    animation: lobby-snowfall 14s linear infinite;
+  }
+}
+@keyframes lobby-snowfall {
+  50% {
+    transform: translate(14px, 112px);
+  }
+  to {
+    transform: translateY(224px);
+  }
+}
+[data-season="christmas"] .gallery-topbar {
+  background: var(--winter-header);
+  border-bottom-color: var(--winter-border);
+}
+[data-season="christmas"] .gallery-topbar .brand i {
+  background: radial-gradient(circle at 35% 28%, #ffcbbe, #c44b60 50%, #783647);
+  box-shadow: 0 0 8px #cf647338;
+}
+[data-season="christmas"] .gallery-intro {
+  margin-block: 14px;
+  padding-inline: clamp(16px, 3vw, 38px);
+  border: 1px solid var(--winter-border);
+  border-radius: 14px;
+  background:
+    radial-gradient(ellipse at 94% 0%, color-mix(in srgb, var(--winter-ribbon) 72%, transparent), transparent 62%),
+    linear-gradient(100deg, var(--winter-header), transparent 90%);
+}
+[data-season="christmas"] .gallery-intro::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 23px;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 2.2px 3.6px at 15px 9px, #ec9292 80%, transparent),
+    radial-gradient(ellipse 2.2px 3.6px at 51px 15px, #efd399 80%, transparent),
+    radial-gradient(ellipse 2.2px 3.6px at 87px 15px, #9ed6b2 80%, transparent),
+    radial-gradient(ellipse 2.2px 3.6px at 123px 9px, #efd399 80%, transparent),
+    radial-gradient(ellipse 85px 18px at 69px -5px, transparent 94%, var(--winter-border) 97%, transparent);
+  background-size: 138px 23px;
+  background-repeat: repeat-x;
+}
+[data-season="christmas"] .gallery-intro::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto auto;
+  width: clamp(120px, 26vw, 340px);
+  aspect-ratio: 3 / 2;
+  pointer-events: none;
+  background: url("./assets/christmas-sprig.webp") top right / contain no-repeat;
+}
+[data-season="christmas"] .gallery-eyebrow,
+[data-season="christmas"] .gallery-intro h1 span {
+  color: var(--winter-fir);
+}
+[data-season="christmas"] .gallery-marble.violet {
+  --ball-color: #ed9293;
+  --ball-deep: #792d43;
+}
+[data-season="christmas"] .patch-feed {
+  background: linear-gradient(90deg, var(--winter-ribbon), var(--panel) 45%);
+  border-left: 3px solid var(--winter-berry);
+}
+[data-season="christmas"] .patch-feed summary strong {
+  color: var(--winter-berry);
+}
+[data-season="christmas"] .gallery-list-heading,
+[data-season="christmas"] .gallery-footer {
+  border-color: var(--winter-border);
+}
+@media (max-width: 640px) {
+  [data-season="christmas"] .gallery-intro {
+    padding-top: 35px;
+  }
+  [data-season="christmas"] .gallery-intro::after {
+    width: 98px;
+  }
+}
